@@ -370,6 +370,7 @@ class PairingPageTest(unittest.TestCase):
             self.assertIn("<svg", text)
             self.assertRegex(text, r"for (\d+ more minutes|1 more minute|less than a minute)")
             self.assertNotRegex(text, r'(src|href)="(https?:)?//', "the page fetches nothing from elsewhere")
+            self.assertIn("this server's settings are in the app: Settings, under the server's section", text)
         self.assertEqual(self.code_on(over_tls.body), self.code_on(over_plain), "both doors show the same code")
 
     def test_the_qr_holds_the_name_and_the_code_as_the_design_says(self):
