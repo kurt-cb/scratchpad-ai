@@ -68,9 +68,10 @@ struct PairingClient {
         }
         let profileJSON = try JSONSerialization.data(withJSONObject: profileObject)
         try PairingClient.check(profileJSON)
+        let user = (device["user"] as? String).flatMap { (1...64).contains($0.count) ? $0 : nil }
         let pairing = Pairing(id: UUID(), address: address, pin: pin, deviceId: deviceId,
                               deviceName: (device["name"] as? String) ?? deviceName,
-                              profileJSON: profileJSON, storeId: UUID(), pairedAt: Date())
+                              profileJSON: profileJSON, storeId: UUID(), pairedAt: Date(), user: user)
         return (pairing, token)
     }
 

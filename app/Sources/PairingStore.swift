@@ -63,7 +63,8 @@ final class MemoryStore: SecretStore {
     }
 }
 
-/// One pairing: the server, its key, this device's record there, and the profile it gave.
+/// One pairing: the server, its key, the user this device was paired as there, this device's
+/// record there, and the profile it gave. The server's key and the user together are the pairing.
 /// The token isn't here: it's kept in a SecretStore, under the pairing's id.
 struct Pairing: Codable, Identifiable, Equatable {
     var id: UUID
@@ -75,6 +76,8 @@ struct Pairing: Codable, Identifiable, Equatable {
     /// The web data store of this pairing's pages: its cookies and web storage, and no other's.
     var storeId: UUID
     var pairedAt: Date
+    /// The user this device was paired as, when the server pairs devices as users.
+    var user: String? = nil
 
     var profile: Profile? {
         try? Profile.decode(profileJSON)
@@ -82,6 +85,17 @@ struct Pairing: Codable, Identifiable, Equatable {
 
     var name: String {
         profile?.name ?? address.shown
+    }
+
+    /// Where it is, and as whom: what tells two pairings with one server apart in a list.
+    var detail: String {
+        if let user { return "as \(user), at \(address.shown)" }
+        return address.shown
+    }
+
+    /// Whether this is the same pairing as another: the same server's key and the same user.
+    func isSame(as other: Pairing) -> Bool {
+        pin == other.pin && user == other.user
     }
 }
 
@@ -131,23 +145,24 @@ final class PairingStore: ObservableObject {
         }
     }
 
-    /// Keep a new pairing and its token, once both are proven. It takes the place of the pairing with
-    /// the same key, and of one at the same address with another key:
-    /// - the same key (the server, perhaps at a new address) keeps the old one's id and web data store;
-    /// - another key at the same address is another server: the old one goes whole, and its web data
-    ///   store is the caller's to remove.
+    /// Keep a new pairing and its token, once both are proven. A new key or a new user adds a
+    /// pairing, and never removes another. It takes the place of:
+    /// - the pairing with the same key and user (the server, perhaps at a new address), keeping its
+    ///   id and web data store;
+    /// - every pairing at the same address with another key, whatever its user: another server is
+    ///   there now, so those go whole, and their web data stores are the caller's to remove.
     /// The token is written before anything is removed, so a failure leaves the old pairings as they were.
     @discardableResult
     func add(_ pairing: Pairing, token: String) throws -> Kept {
         var kept = pairing
-        let sameKey = pairings.first { $0.pin == pairing.pin }
-        let sameAddress = pairings.first { $0.address == pairing.address && $0.pin != pairing.pin }
-        if let sameKey {
-            kept.id = sameKey.id
-            kept.storeId = sameKey.storeId
+        let same = pairings.first { $0.isSame(as: pairing) }
+        let otherKey = pairings.filter { $0.address == pairing.address && $0.pin != pairing.pin }
+        if let same {
+            kept.id = same.id
+            kept.storeId = same.storeId
         }
         try secrets.set(token, for: kept.id.uuidString)
-        let replaced = [sameKey, sameAddress].compactMap { $0 }
+        let replaced = [same].compactMap { $0 } + otherKey
         for old in replaced {
             pairings.removeAll { $0.id == old.id }
             if old.id != kept.id { secrets.remove(old.id.uuidString) }

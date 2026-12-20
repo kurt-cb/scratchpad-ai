@@ -28,6 +28,7 @@ final class AppModel: ObservableObject {
     /// Said once the pairing sheet has gone: an alert isn't shown while a sheet is going away.
     private var afterPairingSheet: ViewerError?
     private var pairAfterSettings = false
+    private var openAfterSettings: UUID?
     /// Work started in the background and not yet done: the start, and removing web data stores.
     private var pending: [UUID: Task<Void, Never>] = [:]
 
@@ -127,11 +128,27 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Switch to another pairing. From Settings, Settings goes away first, then the pairing opens.
+    func switchTo(_ id: UUID) {
+        if openHost?.pairing.id == id {
+            settingsSheet = false
+        } else if settingsSheet {
+            openAfterSettings = id
+            settingsSheet = false
+        } else {
+            open(id)
+        }
+    }
+
     /// Settings has gone away.
     func settingsGone() {
         if pairAfterSettings {
             pairAfterSettings = false
             pairingSheet = true
+        }
+        if let id = openAfterSettings {
+            openAfterSettings = nil
+            open(id)
         }
     }
 

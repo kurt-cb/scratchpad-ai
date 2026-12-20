@@ -48,10 +48,10 @@ struct ChooserView: View {
                             } label: {
                                 VStack(alignment: .leading) {
                                     Text(pairing.name).font(.headline)
-                                    Text(pairing.address.shown).font(.subheadline).foregroundStyle(.secondary)
+                                    Text(pairing.detail).font(.subheadline).foregroundStyle(.secondary)
                                 }
                             }
-                            .accessibilityIdentifier("open-\(pairing.address.shown)")
+                            .accessibilityIdentifier("open-" + pairing.address.shown + (pairing.user.map { "-" + $0 } ?? ""))
                             if let problem = model.problems[pairing.id] {
                                 Text(problem.words).font(.callout).foregroundStyle(.red)
                                 if let fix = problem.fix { Text(fix).font(.callout) }
@@ -333,7 +333,8 @@ enum Icons {
     }
 }
 
-/// Settings: the pairings, to forget one, and the addresses the app stopped.
+/// Settings: the pairings, each its server and its user, to switch to one or forget it, and the
+/// addresses the app stopped.
 struct SettingsView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var store: PairingStore
@@ -344,21 +345,39 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Servers this app is paired with") {
+                Section {
                     ForEach(store.pairings) { pairing in
                         HStack {
-                            VStack(alignment: .leading) {
-                                Text(pairing.name)
-                                Text("\(pairing.address.shown), as \(pairing.deviceName)")
-                                    .font(.caption).foregroundStyle(.secondary)
+                            Button {
+                                model.switchTo(pairing.id)
+                            } label: {
+                                HStack {
+                                    Image(systemName: "checkmark")
+                                        .opacity(store.current == pairing.id ? 1 : 0)
+                                        .accessibilityHidden(store.current != pairing.id)
+                                    VStack(alignment: .leading) {
+                                        Text(pairing.name)
+                                        Text("\(pairing.detail); this iPad is \(pairing.deviceName) there")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                }
+                                .contentShape(Rectangle())
                             }
-                            Spacer()
+                            // Each button takes only its own taps: a list row would otherwise press both.
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("switch-\(pairing.id.uuidString)")
                             Button("Forget", role: .destructive) { forgetting = pairing }
+                                .buttonStyle(.borderless)
                         }
                     }
                     Button("Pair with another server") {
                         model.pairAnother()
                     }
+                } header: {
+                    Text("Servers this app is paired with")
+                } footer: {
+                    Text("Tap one to switch to it. One server can be paired as several users, each its own pairing.")
                 }
                 Section("Addresses stopped") {
                     if stopped.entries.isEmpty {

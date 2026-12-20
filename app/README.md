@@ -18,11 +18,14 @@ needed to change it.
   - A found server is paired by its host name, such as `server.local`, never by an address of one
     network link alone. An address with a zone is refused when typed. A server whose advertisement
     names a host the app can't pair by is listed with why.
-  - Pairing again with a server keeps one pairing for it. With the same key, its pages' data
-    stays. With another key at the same address, the old pairing goes whole, and the app says the
-    key changed.
+  - A pairing is the server's key and the user it paired this device as, when the server pairs
+    devices as users. Pairing with a new server or as a new user adds a pairing, and never
+    removes another.
+  - Pairing again as the same user keeps one pairing for it. With the same key, its pages' data
+    stays. With another key at the same address, every pairing there goes whole, and the app says
+    the key changed.
 - **Holds several pairings.**
-  - With one, it opens at once; with several, it asks which.
+  - With one, it opens at once; with several, it asks which. Each is listed with its user.
   - A switch button on the bar goes back to the list.
   - Each pairing keeps its token in the Keychain and its pages' cookies and storage in a web data
     store of its own.
@@ -35,7 +38,8 @@ needed to change it.
 - **Shows the profile's page buttons as pages,** each kept loaded once it has been shown, and the
   one marked `under` from the start. The server's own icons are fetched through the key and tinted.
   A link to a new window opens in the same page.
-- **Settings:** the pairings, to forget one, and the addresses stopped.
+- **Settings:** the pairings, each with its user, to switch to one or forget it, and the addresses
+  stopped.
 - **Says in words** every refusal a server gives, and every address it stops a page going to.
   - A sub-resource from another server is blocked by a WebKit content rule, which can't report it,
     so it isn't recorded. The server's own, over https or wss, and `about:`, `blob:` and `data:`
@@ -45,8 +49,7 @@ needed to change it.
 **Not yet:**
 - the agent channel, the talk path, the voice, and photos asked for;
 - looking for a paired server by Bonjour again when its address changes;
-- a pairing per server and user: today one server's pairings replace each other, whatever the user;
-- Settings and About in two sections, the app's and the server's, with switching from Settings;
+- Settings and About in two sections, the app's and the server's;
 - removing a forgotten pairing's web data store at once while another pairing's page loads. WebKit
   may keep the store until the next start, which removes it, and the app says so meanwhile.
 
@@ -58,7 +61,8 @@ needed to change it.
 Every push is built by `.github/workflows/check.yml` on GitHub's macOS runner:
 - the app archived for iPad with no signing;
 - its tests on an iPad simulator, pairing with four example servers that `tools/serve-examples.py`
-  starts on the runner, and loading their pages through the pinned key.
+  starts on the runner, and a fifth that pairs devices as users, and loading their pages through
+  the pinned key.
   - The check sets `VIEWER_CHECK=1`, so a test that would skip for want of a server or the
     Keychain fails instead, and the check fails if any test skips.
 
@@ -102,6 +106,6 @@ simulator's tests pass (the `testflight` job):
 
 For the tests that pair, start example servers first, and pass them to the tests:
 
-    python3 tools/serve-examples.py 4      # prints port:code:pin,…
+    python3 tools/serve-examples.py 4      # prints port:code:pin,…, the users' server last, twice
     TEST_RUNNER_EXAMPLE_SERVERS=<that line> xcodebuild test -project app/Viewer.xcodeproj \
         -scheme Viewer -destination 'platform=iOS Simulator,name=<an iPad>'

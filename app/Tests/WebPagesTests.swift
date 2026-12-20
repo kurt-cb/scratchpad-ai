@@ -249,6 +249,45 @@ final class WebPagesTests: XCTestCase {
         await model.settled()
     }
 
+    // -- one server, two users ------------------------------------------------------------------------
+
+    func testOneServerPairedAsTwoUsersHoldsTwoPairingsAndSettingsSwitchesBetweenThem() async throws {
+        let asUser1 = try ExampleServer.numbered(4)
+        let asUser2 = try ExampleServer.numbered(5)
+        let defaults = freshDefaults()
+        let store = PairingStore(defaults: defaults, secrets: MemoryStore())
+        let model = AppModel(store: store, defaults: defaults)
+        let first = await model.pair(typed: asUser1.address.shown, code: asUser1.code)
+        XCTAssertNil(first?.words)
+        let second = await model.pair(typed: asUser2.address.shown, code: asUser2.code)
+        XCTAssertNil(second?.words)
+        XCTAssertEqual(store.pairings.map(\.user), ["user1", "user2"], "pairing as user2 kept user1's pairing")
+        XCTAssertNil(model.words, "neither took the other's place")
+        let user1 = store.pairings[0]
+        let user2 = store.pairings[1]
+        XCTAssertEqual(user1.pin, user2.pin, "one server")
+        XCTAssertNotEqual(user1.storeId, user2.storeId)
+        XCTAssertEqual(model.openHost?.pairing.id, user2.id, "the newest pairing is open")
+
+        model.settingsSheet = true
+        model.switchTo(user1.id)
+        XCTAssertFalse(model.settingsSheet, "Settings goes first")
+        XCTAssertEqual(model.openHost?.pairing.id, user2.id, "not while Settings is going away")
+        model.settingsGone()
+        XCTAssertEqual(model.openHost?.pairing.id, user1.id)
+        XCTAssertEqual(store.current, user1.id)
+        let host = try XCTUnwrap(model.openHost)
+        await host.prepared()
+        try await until("user1's Home loaded") { host.loaded.contains("home") }
+        let context = try await XCTUnwrap(host.view("home"))
+            .evaluateJavaScript("document.getElementById('context') ? document.getElementById('context').textContent : ''") as? String
+        XCTAssertNotNil(context?.range(of: "user1's Home"), context ?? "nothing said")
+        model.switchTo(user1.id)
+        XCTAssertTrue(host === model.openHost, "switching to the open pairing leaves it as it is")
+        for pairing in store.pairings { model.forget(pairing.id) }
+        await model.settled()
+    }
+
     // -- a page loading while a store is removed ------------------------------------------------------
 
     func testAPageLoadsWhileAnotherStoresRemovalIsTried() async throws {
@@ -295,6 +334,29 @@ final class WebPagesTests: XCTestCase {
         XCTAssertFalse(model.pairingSheet, "only once")
         model.pairAnother()
         XCTAssertTrue(model.pairingSheet, "from anywhere else, at once")
+    }
+
+    func testSwitchingFromSettingsOpensThePairingOnceSettingsHasGone() async throws {
+        let defaults = freshDefaults()
+        let store = PairingStore(defaults: defaults, secrets: MemoryStore())
+        let model = AppModel(store: store, defaults: defaults, asks: false)
+        let a = try store.add(pairing(ServerAddress(host: "127.0.0.1", port: 9), pin: "a", profile: page), token: "EXAMPLE-a").pairing
+        let b = try store.add(pairing(ServerAddress(host: "127.0.0.2", port: 9), pin: "b", profile: page), token: "EXAMPLE-b").pairing
+        model.open(a.id)
+        model.switchTo(b.id)
+        XCTAssertEqual(model.openHost?.pairing.id, b.id, "from anywhere but Settings, at once")
+        model.settingsSheet = true
+        model.switchTo(a.id)
+        XCTAssertFalse(model.settingsSheet, "Settings goes first")
+        XCTAssertEqual(model.openHost?.pairing.id, b.id, "not while Settings is going away")
+        model.settingsGone()
+        XCTAssertEqual(model.openHost?.pairing.id, a.id)
+        let open = model.openHost
+        model.settingsGone()
+        XCTAssertTrue(open === model.openHost, "only once")
+        model.forget(a.id)
+        model.forget(b.id)
+        await model.settled()
     }
 
     func testALeftoverStoreDoesntHoldUpTheFirstOpen() async throws {

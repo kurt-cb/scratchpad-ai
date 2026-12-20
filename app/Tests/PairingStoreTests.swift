@@ -16,10 +16,11 @@ final class PairingStoreTests: XCTestCase {
         defaults.removePersistentDomain(forName: suite)
     }
 
-    private func pairing(_ host: String, pin: String = String(repeating: "a", count: 64)) -> Pairing {
+    private func pairing(_ host: String, pin: String = String(repeating: "a", count: 64), user: String? = nil) -> Pairing {
         let profile = #"{"viewer": 1, "name": "\#(host)", "buttons": [{"id": "main", "kind": "page", "label": "Main", "icon": "home", "path": "/home"}]}"#
         return Pairing(id: UUID(), address: ServerAddress(host: host, port: 8443), pin: pin, deviceId: "d1",
-                       deviceName: "Example iPad", profileJSON: Data(profile.utf8), storeId: UUID(), pairedAt: Date())
+                       deviceName: "Example iPad", profileJSON: Data(profile.utf8), storeId: UUID(), pairedAt: Date(),
+                       user: user)
     }
 
     func testPairingsAreKeptBetweenStartsWithTheirTokensApart() throws {
@@ -94,6 +95,62 @@ final class PairingStoreTests: XCTestCase {
         XCTAssertEqual(store.pairings.first?.address.host, "two.example.org")
         XCTAssertNil(secrets.get(stale.id.uuidString))
         XCTAssertEqual(secrets.get(moving.id.uuidString), "EXAMPLE-moved")
+    }
+
+    func testTheSameServerAsAnotherUserIsAnotherPairingBesideTheFirst() throws {
+        let secrets = MemoryStore()
+        let store = PairingStore(defaults: defaults, secrets: secrets)
+        let one = try store.add(pairing("one.example.org", user: "user1"), token: "EXAMPLE-user1")
+        let two = try store.add(pairing("one.example.org", user: "user2"), token: "EXAMPLE-user2")
+        XCTAssertEqual(two.replaced.map(\.id), [], "a new user removes no pairing")
+        XCTAssertFalse(two.keyChanged)
+        XCTAssertEqual(store.pairings.map(\.user), ["user1", "user2"])
+        XCTAssertNotEqual(one.pairing.id, two.pairing.id)
+        XCTAssertNotEqual(one.pairing.storeId, two.pairing.storeId, "one user's pages never see another's")
+        XCTAssertEqual(store.token(for: one.pairing.id), "EXAMPLE-user1")
+        XCTAssertEqual(store.token(for: two.pairing.id), "EXAMPLE-user2")
+        XCTAssertEqual(store.pairings.map(\.detail), ["as user1, at one.example.org:8443", "as user2, at one.example.org:8443"])
+        let again = PairingStore(defaults: defaults, secrets: secrets)
+        XCTAssertEqual(again.pairings.map(\.user), ["user1", "user2"], "the users are kept between starts")
+        XCTAssertNil(again.current, "with two, the app asks which to open")
+    }
+
+    func testPairingAgainAsOneUserTakesOnlyThatUsersPlace() throws {
+        let store = PairingStore(defaults: defaults, secrets: MemoryStore())
+        let one = try store.add(pairing("one.example.org", user: "user1"), token: "EXAMPLE-user1").pairing
+        let two = try store.add(pairing("one.example.org", user: "user2"), token: "EXAMPLE-user2").pairing
+        let again = try store.add(pairing("moved.example.org", user: "user1"), token: "EXAMPLE-user1-again")
+        XCTAssertEqual(again.replaced.map(\.id), [one.id])
+        XCTAssertEqual(again.pairing.id, one.id)
+        XCTAssertEqual(again.pairing.storeId, one.storeId, "the same key and user keeps its pages' data")
+        XCTAssertEqual(Set(store.pairings.map(\.id)), [one.id, two.id])
+        XCTAssertEqual(store.pairing(two.id)?.address.host, "one.example.org", "the other user's pairing is as it was")
+        XCTAssertEqual(store.token(for: two.id), "EXAMPLE-user2")
+        XCTAssertEqual(store.token(for: one.id), "EXAMPLE-user1-again")
+    }
+
+    func testAPairingWithNoUserIsAnotherThanOneWithAUser() throws {
+        let store = PairingStore(defaults: defaults, secrets: MemoryStore())
+        _ = try store.add(pairing("one.example.org"), token: "EXAMPLE-anyone")
+        _ = try store.add(pairing("one.example.org", user: "user1"), token: "EXAMPLE-user1")
+        XCTAssertEqual(store.pairings.map(\.user), [nil, "user1"])
+        XCTAssertEqual(store.pairings.first?.detail, "one.example.org:8443")
+    }
+
+    func testAnotherKeyAtTheSameAddressTakesEveryUsersPairingThere() throws {
+        let secrets = MemoryStore()
+        let store = PairingStore(defaults: defaults, secrets: secrets)
+        let one = try store.add(pairing("one.example.org", user: "user1"), token: "EXAMPLE-user1").pairing
+        let two = try store.add(pairing("one.example.org", user: "user2"), token: "EXAMPLE-user2").pairing
+        let elsewhere = try store.add(pairing("two.example.org", user: "user3"), token: "EXAMPLE-elsewhere").pairing
+        let new = try store.add(pairing("one.example.org", pin: String(repeating: "b", count: 64), user: "user1"),
+                                token: "EXAMPLE-b")
+        XCTAssertTrue(new.keyChanged)
+        XCTAssertEqual(Set(new.replaced.map(\.id)), [one.id, two.id])
+        XCTAssertEqual(Set(store.pairings.map(\.id)), [elsewhere.id, new.pairing.id],
+                       "the same key at another address is the old server's, and stays")
+        XCTAssertNil(secrets.get(one.id.uuidString))
+        XCTAssertNil(secrets.get(two.id.uuidString))
     }
 
     func testAKeychainFailureLeavesTheOldPairingAsItWas() throws {
