@@ -178,6 +178,16 @@ final class PairingStore: ObservableObject {
         return Kept(pairing: kept, replaced: replaced)
     }
 
+    /// Keep the user the server names for a pairing that was kept without one, so its row says
+    /// whose it is. Left as it is when another pairing already holds that server and user.
+    func learn(_ user: String, for id: UUID) {
+        guard let i = pairings.firstIndex(where: { $0.id == id }), pairings[i].user == nil else { return }
+        let pin = pairings[i].pin
+        guard !pairings.contains(where: { $0.pin == pin && $0.user == user }) else { return }
+        pairings[i].user = user
+        save()
+    }
+
     /// Keep a pairing's newer profile, as the server gave it at a start.
     func update(_ id: UUID, profileJSON: Data) {
         guard let i = pairings.firstIndex(where: { $0.id == id }) else { return }

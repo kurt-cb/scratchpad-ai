@@ -137,6 +137,26 @@ final class PairingStoreTests: XCTestCase {
         XCTAssertEqual(store.pairings.first?.detail, "one.example.org:8443")
     }
 
+    func testAPairingKeptWithoutItsUserTakesTheOneTheServerNames() throws {
+        let secrets = MemoryStore()
+        let store = PairingStore(defaults: defaults, secrets: secrets)
+        let kept = try store.add(pairing("one.example.org"), token: "EXAMPLE-user2").pairing
+        store.learn("user2", for: kept.id)
+        XCTAssertEqual(store.pairings.map(\.detail), ["as user2, at one.example.org:8443"])
+        XCTAssertEqual(PairingStore(defaults: defaults, secrets: secrets).pairings.map(\.user), ["user2"],
+                       "the user is kept between starts")
+        store.learn("user1", for: kept.id)
+        XCTAssertEqual(store.pairings.map(\.user), ["user2"], "a pairing's user, once known, isn't changed")
+    }
+
+    func testAUserAnotherPairingHoldsAtTheSameServerIsNotLearned() throws {
+        let store = PairingStore(defaults: defaults, secrets: MemoryStore())
+        let kept = try store.add(pairing("one.example.org"), token: "EXAMPLE-anyone").pairing
+        _ = try store.add(pairing("one.example.org", user: "user1"), token: "EXAMPLE-user1")
+        store.learn("user1", for: kept.id)
+        XCTAssertEqual(store.pairings.map(\.user), [nil, "user1"], "two pairings are never the same server and user")
+    }
+
     func testAnotherKeyAtTheSameAddressTakesEveryUsersPairingThere() throws {
         let secrets = MemoryStore()
         let store = PairingStore(defaults: defaults, secrets: secrets)

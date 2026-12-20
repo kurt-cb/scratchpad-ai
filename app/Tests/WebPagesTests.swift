@@ -422,8 +422,27 @@ final class WebPagesTests: XCTestCase {
         XCTAssertNotNil(context?.range(of: "user1's Home"), context ?? "nothing said")
         model.switchTo(user1.id)
         XCTAssertTrue(host === model.openHost, "switching to the open pairing leaves it as it is")
+        let user2Token = try XCTUnwrap(store.token(for: user2.id))
         for pairing in store.pairings { model.forget(pairing.id) }
         await model.settled()
+
+        // The same device's pairing, kept without its user, takes the user the server names when
+        // it opens. Forgetting is the app's alone, so the server still knows the device.
+        let keptDefaults = freshDefaults()
+        let kept = PairingStore(defaults: keptDefaults, secrets: MemoryStore())
+        var bare = user2
+        bare.id = UUID()
+        bare.storeId = UUID()
+        bare.user = nil
+        _ = try kept.add(bare, token: user2Token)
+        XCTAssertEqual(kept.pairings.map(\.detail), [asUser2.address.shown])
+        let started = AppModel(store: kept, defaults: keptDefaults)
+        try await until("the pairing took its user from the server") { kept.pairings.first?.user == "user2" }
+        XCTAssertEqual(kept.pairings.map(\.detail), ["as user2, at \(asUser2.address.shown)"])
+        XCTAssertEqual(PairingStore(defaults: keptDefaults, secrets: MemoryStore()).pairings.map(\.user), ["user2"],
+                       "kept past a restart")
+        started.forget(bare.id)
+        await started.settled()
     }
 
     func testAnotherKeyReplacingSeveralUsersPairingsSaysHowMany() async throws {

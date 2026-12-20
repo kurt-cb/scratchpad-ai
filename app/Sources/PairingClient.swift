@@ -70,7 +70,7 @@ struct PairingClient {
         }
         let profileJSON = try JSONSerialization.data(withJSONObject: profileObject)
         try PairingClient.check(profileJSON)
-        let user = (device["user"] as? String).flatMap { (1...64).contains($0.count) ? $0 : nil }
+        let user = PairingClient.user(of: device)
         let pairing = Pairing(id: UUID(), address: address, pin: pin, deviceId: deviceId,
                               deviceName: (device["name"] as? String) ?? deviceName,
                               profileJSON: profileJSON, storeId: UUID(), pairedAt: Date(), user: user)
@@ -99,6 +99,11 @@ struct PairingClient {
                                                path: "\(PairingClient.wellKnown)/me", token: token)
         guard status == 200 else { throw ViewerError.refusal(data, status: status) }
         return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
+    /// The user a server's record of this device names, when it pairs devices as users.
+    static func user(of device: Any?) -> String? {
+        ((device as? [String: Any])?["user"] as? String).flatMap { (1...64).contains($0.count) ? $0 : nil }
     }
 
     /// A profile this app can use, or why not.

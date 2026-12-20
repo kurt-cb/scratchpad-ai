@@ -171,14 +171,15 @@ final class AppModel: ObservableObject {
     }
 
     /// Ask the server what it knows of this device, then for its profile, holding the revision the
-    /// app has. A newer profile is kept, and the open pages take it: the bar is rebuilt and only the
+    /// app has. A pairing kept without its user takes the user the server names. A newer profile is kept, and the open pages take it: the bar is rebuilt and only the
     /// pages that changed load again, or the pages are made again when its features changed. A
     /// server that no longer knows the device closes the pairing, with why. A server that can't be
     /// reached is said by the pages themselves.
     private func ask(_ pairing: Pairing, token: String) {
         Task {
             do {
-                _ = try await client.me(pairing, token: token)
+                let me = try await client.me(pairing, token: token)
+                if let user = PairingClient.user(of: me["device"]) { store.learn(user, for: pairing.id) }
                 let held = store.pairing(pairing.id)?.profile
                 guard let json = try await client.profile(pairing, token: token, holding: held?.revision) else { return }
                 // Compared as profiles: the same profile can be written with its keys in another order.
