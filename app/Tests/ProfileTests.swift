@@ -71,4 +71,13 @@ final class ProfileTests: XCTestCase {
         let minimal = try Profile.decode(Data(contentsOf: Self.schema.appendingPathComponent("examples/profile.minimal.json")))
         XCTAssertEqual(minimal.startPage?.id, "main")
     }
+
+    func testTheProfilesRevisionAndEachPagesOwnAreRead() throws {
+        let server = try Profile.decode(Data(contentsOf: Self.schema.appendingPathComponent("examples/profile.example-server.json")))
+        XCTAssertEqual(server.revision, "3f6c2a91d04b7e58")
+        XCTAssertEqual(server.pages.first { $0.id == "home" }?.revision, "a41b9c07e2d3")
+        XCTAssertNil(server.pages.first { $0.id == "files" }?.revision)
+        let minimal = try Profile.decode(Data(contentsOf: Self.schema.appendingPathComponent("examples/profile.minimal.json")))
+        XCTAssertNil(minimal.revision, "a profile may have none")
+    }
 }

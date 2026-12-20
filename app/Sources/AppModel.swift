@@ -96,6 +96,12 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The app came back to the foreground: the open pairing's server is asked again, as at a start.
+    func cameForward() {
+        guard let pairing = openHost?.pairing, let token = store.token(for: pairing.id) else { return }
+        ask(pairing, token: token)
+    }
+
     /// Go back to the list of pairings.
     func showList() {
         closeOpen()
@@ -164,18 +170,24 @@ final class AppModel: ObservableObject {
         openHost?.pairing.id == pairing.id
     }
 
-    /// Ask the server what it knows of this device, then for its profile. A newer profile is kept
-    /// and its pages made again; a server that no longer knows the device closes the pairing, with
-    /// why. A server that can't be reached is said by the pages themselves.
+    /// Ask the server what it knows of this device, then for its profile, holding the revision the
+    /// app has. A newer profile is kept, and the open pages take it: the bar is rebuilt and only the
+    /// pages that changed load again, or the pages are made again when its features changed. A
+    /// server that no longer knows the device closes the pairing, with why. A server that can't be
+    /// reached is said by the pages themselves.
     private func ask(_ pairing: Pairing, token: String) {
         Task {
             do {
                 _ = try await client.me(pairing, token: token)
-                let json = try await client.profile(pairing, token: token)
+                let held = store.pairing(pairing.id)?.profile
+                guard let json = try await client.profile(pairing, token: token, holding: held?.revision) else { return }
                 // Compared as profiles: the same profile can be written with its keys in another order.
-                if try Profile.decode(json) != pairing.profile {
+                let newer = try Profile.decode(json)
+                if newer != held {
                     store.update(pairing.id, profileJSON: json)
-                    if isOpen(pairing) { open(pairing.id, asking: false) }
+                    if let host = openHost, host.pairing.id == pairing.id, let kept = store.pairing(pairing.id) {
+                        if !host.take(newer, from: kept) { open(pairing.id, asking: false) }
+                    }
                 }
             } catch let e as ViewerError where e.unpaired {
                 cannotOpen(pairing.id, .words("\(pairing.name) no longer knows this device: \(e.words)",

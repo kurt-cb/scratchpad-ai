@@ -79,8 +79,8 @@ enum Origin {
 /// References: docs/DESIGN.md, sections 1 and 2
 @MainActor
 final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
-    let pairing: Pairing
-    let profile: Profile
+    private(set) var pairing: Pairing
+    @Published private(set) var profile: Profile
     let token: String?
     let stopped: StoppedLog
     let store: WKWebsiteDataStore
@@ -169,15 +169,63 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     func close() {
         closed = true
         preparing?.cancel()
-        for view in views.values {
-            view.stopLoading()
-            view.navigationDelegate = nil
-            view.uiDelegate = nil
-            view.removeFromSuperview()
+        for id in Array(views.keys) {
+            takeDown(id)
         }
-        views = [:]
         opened = []
         ready = false
+    }
+
+    /// Take a newer profile, and the pairing that holds it, without making the pages again. The bar
+    /// becomes the new profile's. A page is loaded again only when its button's path, keep or start,
+    /// or its own revision, changed, and a page whose button is gone is taken down; the others are
+    /// kept as they are. False when the change needs the pages made again: another version, or
+    /// other features.
+    func take(_ newer: Profile, from held: Pairing) -> Bool {
+        guard !closed, newer.viewer == profile.viewer, newer.features == profile.features else { return false }
+        let older = profile
+        profile = newer
+        pairing = held
+        for id in Array(views.keys) {
+            guard let now = newer.pages.first(where: { $0.id == id }) else {
+                takeDown(id)
+                continue
+            }
+            let before = older.pages.first { $0.id == id }
+            if before?.kind != now.kind || before?.revision != now.revision {
+                reload(id)
+            }
+        }
+        if !newer.pages.contains(where: { $0.id == shown }) {
+            shown = newer.startPage?.id ?? ""
+        }
+        if ready {
+            for button in newer.pages {
+                if case let .page(_, keep, _) = button.kind, keep == .under { open(button.id) }
+            }
+            open(shown)
+        }
+        Task { await loadIcons() }
+        return true
+    }
+
+    /// Load a kept page again, from its button's path now, past any cached copy.
+    private func reload(_ id: String) {
+        guard let view = views[id], let path = profile.pages.first(where: { $0.id == id })?.path,
+              let url = pairing.address.url(path) else { return }
+        loaded.remove(id)
+        view.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+    }
+
+    /// Stop a page and let it go.
+    private func takeDown(_ id: String) {
+        guard let view = views.removeValue(forKey: id) else { return }
+        view.stopLoading()
+        view.navigationDelegate = nil
+        view.uiDelegate = nil
+        view.removeFromSuperview()
+        opened.removeAll { $0 == id }
+        loaded.remove(id)
     }
 
     private func open(_ id: String) {
@@ -262,9 +310,10 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 
     // -- icons --------------------------------------------------------------------------------------
 
-    /// The server's own icons, fetched through the pinned key, drawn as templates the bar tints.
+    /// The server's own icons, fetched through the pinned key, drawn as templates the bar tints. One
+    /// fetched already is kept.
     private func loadIcons() async {
-        let paths = Set(profile.buttons.map(\.icon).filter { $0.hasPrefix("/") })
+        let paths = Set(profile.buttons.map(\.icon).filter { $0.hasPrefix("/") && icons[$0] == nil })
         for path in paths {
             guard let answer = try? await PairingClient().request(pairing.address, pin: pairing.pin, path: path),
                   answer.0 == 200, answer.1.count <= 64 * 1024, let image = UIImage(data: answer.1) else { continue }

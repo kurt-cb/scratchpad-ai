@@ -31,9 +31,12 @@ needed to change it.
     store of its own.
   - Forgetting one takes its pages down, then removes its store and its content rules. A store
     WebKit won't remove yet is tried again at the next start, and the app says so.
-- **Asks the server at each open** what it knows of this device, then for its profile. A newer
-  profile makes the pages again. A server that no longer knows the device closes the pairing, and
-  the list says why, with "Pair again" and "Forget". So does a pairing whose saved profile can't be
+- **Asks the server at each open, and each return to the foreground,** what it knows of this
+  device, then for its profile, sending the revision it holds. A server whose profile hasn't
+  changed answers 304, and nothing changes. A newer profile rebuilds the bar, and loads again only
+  the pages whose path, keep, start or own revision changed; one with other features makes the
+  pages again. A server that no longer knows the device closes the pairing, and the list says
+  why, with "Pair again" and "Forget". So does a pairing whose saved profile can't be
   read, or whose token this iPad doesn't hold, as after a backup restored to another iPad.
 - **Shows the profile's page buttons as pages,** each kept loaded once it has been shown, and the
   one marked `under` from the start. The server's own icons are fetched through the key and tinted.

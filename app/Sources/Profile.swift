@@ -12,6 +12,8 @@ struct Profile: Decodable, Equatable {
 
     let viewer: Int
     let minApp: String?
+    /// Opaque: another revision is another profile. The app sends the one it holds when it asks again.
+    let revision: String?
     let name: String
     let icon: String?
     let theme: Theme?
@@ -39,6 +41,8 @@ struct Profile: Decodable, Equatable {
         let label: String
         let icon: String
         let kind: Kind
+        /// A page's own revision: another one means the page's content changed.
+        var revision: String? = nil
 
         var path: String? {
             if case let .page(path, _, _) = kind { return path }
@@ -88,6 +92,7 @@ struct Profile: Decodable, Equatable {
         var target: String?
         var hold: Bool?
         var confirm: String?
+        var revision: String?
 
         var button: Button? {
             guard let id, let label, let icon else { return nil }
@@ -96,7 +101,7 @@ struct Profile: Decodable, Equatable {
                 guard let path else { return nil }
                 let keep = keep.flatMap(Button.Keep.init(rawValue:)) ?? .alive
                 return Button(id: id, label: label, icon: icon,
-                              kind: .page(path: path, keep: keep, start: start ?? false))
+                              kind: .page(path: path, keep: keep, start: start ?? false), revision: revision)
             case "talk":
                 guard let target else { return nil }
                 return Button(id: id, label: label, icon: icon, kind: .talk(target: target, hold: hold ?? true))
@@ -109,13 +114,14 @@ struct Profile: Decodable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case viewer, minApp, name, icon, theme, buttons, features
+        case viewer, minApp, revision, name, icon, theme, buttons, features
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         viewer = try c.decode(Int.self, forKey: .viewer)
         minApp = try c.decodeIfPresent(String.self, forKey: .minApp)
+        revision = try? c.decodeIfPresent(String.self, forKey: .revision)
         name = try c.decode(String.self, forKey: .name)
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
         theme = try? c.decodeIfPresent(Theme.self, forKey: .theme)

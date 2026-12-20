@@ -249,6 +249,74 @@ final class WebPagesTests: XCTestCase {
         await model.settled()
     }
 
+    // -- a newer profile ------------------------------------------------------------------------------
+
+    /// The profile JSON of `pairing`, with `change` made to it.
+    private func changed(_ pairing: Pairing, _ change: (inout [String: Any], inout [[String: Any]]) -> Void) throws -> Data {
+        var object = try XCTUnwrap(try JSONSerialization.jsonObject(with: pairing.profileJSON) as? [String: Any])
+        var buttons = try XCTUnwrap(object["buttons"] as? [[String: Any]])
+        change(&object, &buttons)
+        object["buttons"] = buttons
+        return try JSONSerialization.data(withJSONObject: object)
+    }
+
+    func testANewerProfileRebuildsTheBarAndLoadsAgainOnlyThePagesThatChanged() async throws {
+        let (paired, token) = try await pairedWithExample()
+        let pages = try host(paired, token: token)
+        await pages.prepared()
+        pages.show("pictures")
+        pages.show("about")
+        pages.show("home")
+        try await until("the three pages loaded") { ["home", "pictures", "about"].allSatisfy { pages.loaded.contains($0) } }
+        let home = try XCTUnwrap(pages.view("home"))
+        let pictures = try XCTUnwrap(pages.view("pictures"))
+        let json = try changed(paired) { object, buttons in
+            object["revision"] = "newer"
+            buttons = buttons.filter { $0["id"] as? String != "about" }
+            for i in buttons.indices where buttons[i]["id"] as? String == "pictures" { buttons[i]["revision"] = "changed" }
+        }
+        var held = paired
+        held.profileJSON = json
+        XCTAssertTrue(pages.take(try Profile.decode(json), from: held))
+        XCTAssertEqual(pages.profile.pages.map(\.id), ["home", "pictures"], "the bar is the new profile's")
+        XCTAssertNil(pages.view("about"), "a page whose button went is taken down")
+        XCTAssertFalse(pages.opened.contains("about"))
+        XCTAssertTrue(pages.view("home") === home, "a page that didn't change is kept")
+        XCTAssertTrue(pages.loaded.contains("home"), "and isn't loaded again")
+        XCTAssertTrue(pages.view("pictures") === pictures, "a page that changed keeps its view")
+        XCTAssertFalse(pages.loaded.contains("pictures"), "and loads again")
+        try await until("Pictures loaded again") { pages.loaded.contains("pictures") }
+        XCTAssertEqual(pages.shown, "home")
+
+        let otherFeatures = try changed(held) { object, _ in object["features"] = [String: Any]() }
+        XCTAssertFalse(pages.take(try Profile.decode(otherFeatures), from: held), "other features need the pages made again")
+        pages.close()
+    }
+
+    func testBackInTheForegroundTheOpenPagesTakeTheServersNewerProfile() async throws {
+        let (paired, token) = try await pairedWithExample()
+        var older = paired
+        older.profileJSON = try changed(paired) { object, buttons in
+            object["revision"] = "older"
+            for i in buttons.indices where buttons[i]["id"] as? String == "home" { buttons[i]["revision"] = "older" }
+        }
+        let defaults = freshDefaults()
+        let store = PairingStore(defaults: defaults, secrets: MemoryStore())
+        let kept = try store.add(older, token: token).pairing
+        let model = AppModel(store: store, defaults: defaults, asks: false)
+        model.open(kept.id)
+        let host = try XCTUnwrap(model.openHost)
+        await host.prepared()
+        try await until("Home loaded") { host.loaded.contains("home") }
+        model.cameForward()
+        try await until("the server's profile taken") { store.pairing(kept.id)?.profile == paired.profile }
+        XCTAssertTrue(model.openHost === host, "the open pages took it, and weren't made again")
+        XCTAssertEqual(host.profile, paired.profile)
+        try await until("Home loaded again, for its new revision") { host.loaded.contains("home") }
+        model.forget(kept.id)
+        await model.settled()
+    }
+
     // -- one server, two users ------------------------------------------------------------------------
 
     func testOneServerPairedAsTwoUsersHoldsTwoPairingsAndSettingsSwitchesBetweenThem() async throws {

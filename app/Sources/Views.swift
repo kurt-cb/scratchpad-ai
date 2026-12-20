@@ -7,6 +7,9 @@ import WebKit
 /// and none is open, else the open pairing's pages.
 struct RootView: View {
     @StateObject private var model = AppModel()
+    @Environment(\.scenePhase) private var phase
+    /// Whether the app has been in the background since it was last in front.
+    @State private var wasAway = false
 
     private var store: PairingStore { model.store }
 
@@ -28,6 +31,14 @@ struct RootView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.words?.fix ?? "")
+        }
+        .onChange(of: phase) { _, now in
+            if now == .background {
+                wasAway = true
+            } else if now == .active, wasAway {
+                wasAway = false
+                model.cameForward()
+            }
         }
     }
 }

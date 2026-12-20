@@ -33,11 +33,13 @@ struct PairingClient {
 
     /// One request through the pinned key: its status and body.
     func request(_ address: ServerAddress, pin: String, method: String = "GET", path: String,
-                 token: String? = nil, json: [String: Any]? = nil) async throws -> (Int, Data) {
+                 token: String? = nil, json: [String: Any]? = nil,
+                 headers: [String: String] = [:]) async throws -> (Int, Data) {
         guard let url = address.url(path) else { throw ViewerError.words("\(address.shown) isn't an address.", fix: nil) }
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = method
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         if let json {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: json)
@@ -75,10 +77,13 @@ struct PairingClient {
         return (pairing, token)
     }
 
-    /// The server's profile for a paired device, asked again at a start: its JSON, checked.
-    func profile(_ pairing: Pairing, token: String) async throws -> Data {
+    /// The server's profile for a paired device, asked again at a start: its JSON, checked; or nil
+    /// when it's still the revision the app holds.
+    func profile(_ pairing: Pairing, token: String, holding revision: String? = nil) async throws -> Data? {
+        let held = revision.map { ["If-None-Match": "\"\($0)\""] } ?? [:]
         let (status, data) = try await request(pairing.address, pin: pairing.pin,
-                                               path: "\(PairingClient.wellKnown)/profile", token: token)
+                                               path: "\(PairingClient.wellKnown)/profile", token: token, headers: held)
+        if status == 304, revision != nil { return nil }
         guard status == 200 else { throw ViewerError.refusal(data, status: status) }
         guard let doc = try JSONSerialization.jsonObject(with: data) as? [String: Any], let object = doc["profile"] else {
             throw ViewerError.words("The server's profile isn't the contract's.", fix: nil)
