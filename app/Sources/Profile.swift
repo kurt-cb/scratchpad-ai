@@ -19,8 +19,47 @@ struct Profile: Decodable, Equatable {
     let theme: Theme?
     let buttons: [Button]
     let features: Features
+    /// The server's section of the app's Settings, and of its About, when it has them.
+    let settings: SettingsSection?
+    let about: AboutSection?
     /// The buttons the profile listed, the ones left out included.
     let listed: Int
+
+    /// The server's section of Settings: a page of its own, or the settings it declares and where
+    /// their values are read and set.
+    enum SettingsSection: Equatable {
+        case page(path: String)
+        case items([Setting], values: String)
+    }
+
+    /// One setting a server declares: on or off, or one of a few choices.
+    struct Setting: Equatable, Identifiable {
+        enum Kind: Equatable {
+            case toggle
+            case choice([Choice])
+        }
+
+        struct Choice: Decodable, Equatable {
+            let value: String
+            let label: String
+        }
+
+        let id: String
+        let label: String
+        let kind: Kind
+        let help: String?
+    }
+
+    /// The server's section of About: a page of its own, or the lines it declares.
+    enum AboutSection: Equatable {
+        case page(path: String)
+        case items([Line])
+
+        struct Line: Decodable, Equatable {
+            let label: String
+            let value: String
+        }
+    }
 
     struct Theme: Decodable, Equatable {
         var bar: String?
@@ -113,8 +152,63 @@ struct Profile: Decodable, Equatable {
         }
     }
 
+    /// The server's Settings section as listed: a page, or items with their values' path, never
+    /// both. One that is neither is left out, and so is a setting the app can't show.
+    private struct ListedSettings: Decodable {
+        var path: String?
+        var items: [ListedSetting]?
+        var values: String?
+
+        var section: SettingsSection? {
+            switch (path, items, values) {
+            case (let path?, nil, nil):
+                return .page(path: path)
+            case (nil, let items?, let values?):
+                let usable = items.compactMap(\.setting)
+                return usable.isEmpty ? nil : .items(Array(usable.prefix(8)), values: values)
+            default:
+                return nil
+            }
+        }
+    }
+
+    private struct ListedSetting: Decodable {
+        var id: String?
+        var label: String?
+        var kind: String?
+        var choices: [Setting.Choice]?
+        var help: String?
+
+        var setting: Setting? {
+            guard let id, let label else { return nil }
+            switch kind {
+            case "toggle":
+                return Setting(id: id, label: label, kind: .toggle, help: help)
+            case "choice":
+                guard let choices, choices.count >= 2 else { return nil }
+                return Setting(id: id, label: label, kind: .choice(choices), help: help)
+            default:
+                return nil
+            }
+        }
+    }
+
+    /// The server's About section as listed: a page, or lines, never both.
+    private struct ListedAbout: Decodable {
+        var path: String?
+        var items: [AboutSection.Line]?
+
+        var section: AboutSection? {
+            switch (path, items) {
+            case (let path?, nil): return .page(path: path)
+            case (nil, let items?) where !items.isEmpty: return .items(Array(items.prefix(8)))
+            default: return nil
+            }
+        }
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case viewer, minApp, revision, name, icon, theme, buttons, features
+        case viewer, minApp, revision, name, icon, theme, buttons, features, settings, about
     }
 
     init(from decoder: Decoder) throws {
@@ -129,6 +223,8 @@ struct Profile: Decodable, Equatable {
         listed = listedButtons.count
         buttons = listedButtons.compactMap(\.button)
         features = try c.decodeIfPresent(Features.self, forKey: .features) ?? Features()
+        settings = (try? c.decodeIfPresent(ListedSettings.self, forKey: .settings))?.section
+        about = (try? c.decodeIfPresent(ListedAbout.self, forKey: .about))?.section
     }
 
     static func decode(_ data: Data) throws -> Profile {
@@ -176,6 +272,12 @@ struct Profile: Decodable, Equatable {
             }
         }
         if let icon, icon.hasPrefix("/") { paths.append(icon) }
+        switch settings {
+        case let .page(path)?: paths.append(path)
+        case let .items(_, values)?: paths.append(values)
+        case nil: break
+        }
+        if case let .page(path)? = about { paths.append(path) }
         if under > 1 { out.append("More than one button runs under the others.") }
         if starts > 1 { out.append("More than one button says the app starts on it.") }
         if pages == 0 { out.append("No button shows a page.") }

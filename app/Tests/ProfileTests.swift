@@ -80,4 +80,33 @@ final class ProfileTests: XCTestCase {
         let minimal = try Profile.decode(Data(contentsOf: Self.schema.appendingPathComponent("examples/profile.minimal.json")))
         XCTAssertNil(minimal.revision, "a profile may have none")
     }
+
+    func testTheServersSettingsAndAboutSectionsAreRead() throws {
+        let server = try Profile.decode(Data(contentsOf: Self.schema.appendingPathComponent("examples/profile.example-server.json")))
+        guard case let .items(items, values)? = server.settings else { return XCTFail("no settings items") }
+        XCTAssertEqual(values, "/viewer/settings")
+        XCTAssertEqual(items.map(\.id), ["home-context", "code-life"])
+        XCTAssertEqual(items[0].kind, .toggle)
+        XCTAssertNotNil(items[0].help)
+        XCTAssertEqual(items[1].kind, .choice([.init(value: "5", label: "5 minutes"), .init(value: "15", label: "15 minutes"),
+                                               .init(value: "30", label: "30 minutes")]))
+        XCTAssertEqual(server.about, .items([.init(label: "Version", value: "0.3.0"), .init(label: "Users", value: "user1, user2")]))
+        let minimal = try Profile.decode(Data(contentsOf: Self.schema.appendingPathComponent("examples/profile.minimal.json")))
+        XCTAssertNil(minimal.settings)
+        XCTAssertNil(minimal.about)
+    }
+
+    func testASettingsSectionTheAppCantShowIsLeftOut() throws {
+        for name in ["profile.settings-path-and-items.json", "profile.setting-choice-without-choices.json"] {
+            let profile = try Profile.decode(Data(contentsOf: Self.schema.appendingPathComponent("not-valid/\(name)")))
+            XCTAssertNil(profile.settings, name)
+        }
+    }
+
+    func testASectionsPathMustBeTheServers() throws {
+        let away = #"{"viewer": 1, "name": "X", "buttons": [{"id": "a", "kind": "page", "label": "A", "icon": "home", "path": "/a"}], "about": {"path": "//elsewhere.example/about"}}"#
+        XCTAssertFalse(try Profile.decode(Data(away.utf8)).problems().isEmpty)
+        let values = #"{"viewer": 1, "name": "X", "buttons": [{"id": "a", "kind": "page", "label": "A", "icon": "home", "path": "/a"}], "settings": {"items": [{"id": "t", "label": "T", "kind": "toggle"}], "values": "https://elsewhere.example/v"}}"#
+        XCTAssertFalse(try Profile.decode(Data(values.utf8)).problems().isEmpty)
+    }
 }

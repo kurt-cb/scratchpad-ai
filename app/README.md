@@ -41,8 +41,14 @@ needed to change it.
 - **Shows the profile's page buttons as pages,** each kept loaded once it has been shown, and the
   one marked `under` from the start. The server's own icons are fetched through the key and tinted.
   A link to a new window opens in the same page.
-- **Settings:** the pairings, each with its user, to switch to one or forget it, and the addresses
-  stopped.
+- **Settings, in two sections:**
+  - the app's: the pairings, each with its user, to switch to one or forget it; the addresses
+    stopped; and About;
+  - the open server's: the settings its profile declares, each a toggle or a choice, read when
+    Settings opens and set one at a time, a refusal said in the server's words; or the server's
+    own settings page, in the pairing's own web data store; or a line saying it has none.
+- **About, in two sections:** the app's name, version, build and licence; then the server's name,
+  and the lines its profile declares or its own page.
 - **Says in words** every refusal a server gives, and every address it stops a page going to.
   - A sub-resource from another server is blocked by a WebKit content rule, which can't report it,
     so it isn't recorded. The server's own, over https or wss, and `about:`, `blob:` and `data:`
@@ -52,7 +58,6 @@ needed to change it.
 **Not yet:**
 - the agent channel, the talk path, the voice, and photos asked for;
 - looking for a paired server by Bonjour again when its address changes;
-- Settings and About in two sections, the app's and the server's;
 - removing a forgotten pairing's web data store at once while another pairing's page loads. WebKit
   may keep the store until the next start, which removes it, and the app says so meanwhile.
 

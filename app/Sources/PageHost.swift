@@ -94,6 +94,8 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     @Published private(set) var ready = false
 
     private var views: [String: WKWebView] = [:]
+    /// The server's own pages shown in a section of Settings or About, by path.
+    private var sections: [String: WKWebView] = [:]
     private var rules: WKContentRuleList?
     private var preparing: Task<Void, Never>?
     private var closed = false
@@ -172,8 +174,24 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         for id in Array(views.keys) {
             takeDown(id)
         }
+        for view in sections.values {
+            letGo(view)
+        }
+        sections = [:]
         opened = []
         ready = false
+    }
+
+    /// A page of the server's shown in a section of Settings or About: in this pairing's own web data
+    /// store, under the same rules and key as its other pages. Made once, and kept while they are.
+    /// Nil until the pages are prepared, or when the path isn't the server's.
+    func sectionView(_ path: String) -> WKWebView? {
+        if let view = sections[path] { return view }
+        guard ready, !closed, Profile.isServerPath(path), let url = pairing.address.url(path) else { return nil }
+        let view = makeView(named: "section-\(path)")
+        sections[path] = view
+        view.load(URLRequest(url: url))
+        return view
     }
 
     /// Take a newer profile, and the pairing that holds it, without making the pages again. The bar
@@ -220,31 +238,42 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     /// Stop a page and let it go.
     private func takeDown(_ id: String) {
         guard let view = views.removeValue(forKey: id) else { return }
+        letGo(view)
+        opened.removeAll { $0 == id }
+        loaded.remove(id)
+    }
+
+    private func letGo(_ view: WKWebView) {
         view.stopLoading()
         view.navigationDelegate = nil
         view.uiDelegate = nil
         view.removeFromSuperview()
-        opened.removeAll { $0 == id }
-        loaded.remove(id)
     }
 
     private func open(_ id: String) {
         guard ready, !closed, views[id] == nil, let button = profile.pages.first(where: { $0.id == id }),
               let path = button.path, let url = pairing.address.url(path) else { return }
+        let view = makeView(named: "page-\(id)")
+        views[id] = view
+        opened.append(id)
+        view.load(URLRequest(url: url))
+    }
+
+    /// A web view in this pairing's store, under its rules, with this host deciding its navigation.
+    private func makeView(named name: String) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = store
         if let rules { configuration.userContentController.add(rules) }
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = self
         view.uiDelegate = self
-        view.accessibilityIdentifier = "page-\(id)"
-        views[id] = view
-        opened.append(id)
-        view.load(URLRequest(url: url))
+        view.accessibilityIdentifier = name
+        return view
     }
 
+    /// The page button a web view shows, or the section's path.
     private func button(of webView: WKWebView) -> String {
-        views.first { $0.value === webView }?.key ?? "?"
+        views.first { $0.value === webView }?.key ?? sections.first { $0.value === webView }?.key ?? "?"
     }
 
     // -- WKNavigationDelegate ------------------------------------------------------------------
@@ -274,7 +303,7 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         // A key refused for something the page asked for doesn't silence the page's next failure.
         keyRefused.remove(ObjectIdentifier(webView))
-        loaded.insert(button(of: webView))
+        if let id = views.first(where: { $0.value === webView })?.key { loaded.insert(id) }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

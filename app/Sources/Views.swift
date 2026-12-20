@@ -262,7 +262,7 @@ struct ServerView: View {
             bar
         }
         .sheet(isPresented: $model.settingsSheet, onDismiss: { model.settingsGone() }) {
-            SettingsView(model: model, store: model.store, stopped: model.stopped)
+            SettingsView(model: model, store: model.store, stopped: model.stopped, host: host)
         }
         .alert(host.words?.words ?? "", isPresented: Binding(get: { host.words != nil }, set: { if !$0 { host.words = nil } })) {
             Button("OK", role: .cancel) {}
@@ -344,12 +344,16 @@ enum Icons {
     }
 }
 
-/// Settings: the pairings, each its server and its user, to switch to one or forget it, and the
-/// addresses the app stopped.
+/// Settings, in two sections: the app's own first (the pairings, each its server and its user, to
+/// switch to one or forget it, the addresses the app stopped, and About), then the open pairing's
+/// server's.
+///
+/// References: docs/DESIGN.md, section 2, "Settings and About"
 struct SettingsView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var store: PairingStore
     @ObservedObject var stopped: StoppedLog
+    @ObservedObject var host: PageHost
     @Environment(\.dismiss) private var dismiss
     @State private var forgetting: Pairing?
 
@@ -402,9 +406,13 @@ struct SettingsView: View {
                         }
                     }
                 }
-                Section("Version") {
-                    Text((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "?")
+                Section {
+                    NavigationLink("About") {
+                        AboutView(host: host)
+                    }
+                    .accessibilityIdentifier("about")
                 }
+                ServerSettingsSection(host: host, token: store.token(for: host.pairing.id))
             }
             .navigationTitle("Settings")
             .toolbar { Button("Done") { dismiss() } }
@@ -418,6 +426,124 @@ struct SettingsView: View {
                 Text("Its key, its token and its pages' data go from this iPad. Pairing again needs a new code from the server.")
             }
         }
+    }
+}
+
+/// The open pairing's server's section of Settings: the settings it declares, read when the section
+/// opens and set one at a time, a refusal said in its words; or its own page; or a line saying it
+/// has none.
+struct ServerSettingsSection: View {
+    @ObservedObject var host: PageHost
+    @StateObject private var settings: ServerSettings
+
+    init(host: PageHost, token: String?) {
+        _host = ObservedObject(wrappedValue: host)
+        var values = ""
+        if case let .items(_, path)? = host.profile.settings { values = path }
+        _settings = StateObject(wrappedValue: ServerSettings(pairing: host.pairing, token: token, values: values))
+    }
+
+    var body: some View {
+        Section {
+            switch host.profile.settings {
+            case let .items(items, _)?:
+                ForEach(items) { item in
+                    VStack(alignment: .leading, spacing: 4) {
+                        control(item)
+                            .disabled(settings.setting != nil)
+                        if let help = item.help {
+                            Text(help).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if let said = settings.words {
+                    VStack(alignment: .leading) {
+                        Text(said.words).foregroundStyle(.red)
+                        if let fix = said.fix { Text(fix).font(.callout) }
+                    }
+                }
+            case let .page(path)?:
+                NavigationLink("\(host.profile.name)'s settings") {
+                    ServerPage(host: host, path: path).navigationTitle(host.profile.name)
+                }
+            case nil:
+                Text("\(host.profile.name) has no settings of its own.").foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("The server: \(host.profile.name)")
+        }
+        .task {
+            if case .items? = host.profile.settings { await settings.read() }
+        }
+    }
+
+    @ViewBuilder
+    private func control(_ item: Profile.Setting) -> some View {
+        switch item.kind {
+        case .toggle:
+            Toggle(item.label, isOn: Binding(
+                get: { settings.values[item.id]?.isOn ?? false },
+                set: { on in Task { await settings.set(item.id, to: .on(on)) } }))
+            .accessibilityIdentifier("setting-\(item.id)")
+        case let .choice(choices):
+            Picker(item.label, selection: Binding(
+                get: { settings.values[item.id]?.choice ?? "" },
+                set: { value in Task { await settings.set(item.id, to: .choice(value)) } })) {
+                ForEach(choices, id: \.value) { choice in
+                    Text(choice.label).tag(choice.value)
+                }
+            }
+            .accessibilityIdentifier("setting-\(item.id)")
+        }
+    }
+}
+
+/// A page of the server's in a section of Settings or About, in the pairing's own store.
+struct ServerPage: View {
+    @ObservedObject var host: PageHost
+    let path: String
+
+    var body: some View {
+        if let view = host.sectionView(path) {
+            WebPage(view: view)
+        } else {
+            Text("This page can't be shown until the server's pages are ready.").foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// About, in two sections: the app's own (its name, version, build and licence), then the open
+/// pairing's server's (its name, then the lines it declares, or its own page).
+///
+/// References: docs/DESIGN.md, section 2, "Settings and About"
+struct AboutView: View {
+    @ObservedObject var host: PageHost
+
+    var body: some View {
+        List {
+            Section("This app") {
+                LabeledContent("Name", value: AppInfo.name)
+                LabeledContent("Version", value: AppInfo.version)
+                LabeledContent("Build", value: AppInfo.build)
+                LabeledContent("Licence", value: AppInfo.licence)
+            }
+            Section("The server") {
+                LabeledContent("Name", value: host.profile.name)
+                switch host.profile.about {
+                case let .items(lines)?:
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        LabeledContent(line.label, value: line.value)
+                    }
+                case let .page(path)?:
+                    NavigationLink("More about \(host.profile.name)") {
+                        ServerPage(host: host, path: path).navigationTitle(host.profile.name)
+                    }
+                case nil:
+                    EmptyView()
+                }
+            }
+        }
+        .navigationTitle("About")
     }
 }
 

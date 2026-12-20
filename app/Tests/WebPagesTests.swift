@@ -317,6 +317,54 @@ final class WebPagesTests: XCTestCase {
         await model.settled()
     }
 
+    // -- the server's sections of Settings and About ---------------------------------------------------
+
+    func testTheServersSettingsAreReadAndSetAndARefusalIsSaidInItsWords() async throws {
+        let (paired, token) = try await pairedWithExample()
+        guard case let .items(_, path)? = paired.profile?.settings else { return XCTFail("the example declares settings") }
+        let settings = ServerSettings(pairing: paired, token: token, values: path)
+        await settings.read()
+        XCTAssertNil(settings.words?.words)
+        XCTAssertEqual(settings.values["home-context"], .on(true))
+        XCTAssertEqual(settings.values["code-life"], .choice("5"))
+        await settings.set("code-life", to: .choice("15"))
+        XCTAssertNil(settings.words?.words)
+        XCTAssertEqual(settings.values["code-life"], .choice("15"))
+        await settings.set("code-life", to: .choice("7"))
+        XCTAssertNotNil(settings.words?.words.range(of: "is one of"), settings.words?.words ?? "nothing said")
+        XCTAssertEqual(settings.values["code-life"], .choice("15"), "a refused value leaves the values as they were")
+        await settings.set("code-life", to: .choice("5"))
+        XCTAssertEqual(settings.values["code-life"], .choice("5"))
+        XCTAssertNil(settings.words?.words, "the next answer clears the refusal")
+
+        let stranger = ServerSettings(pairing: paired, token: nil, values: path)
+        await stranger.read()
+        XCTAssertNotNil(stranger.words?.words.range(of: "token"))
+    }
+
+    func testAValueIsABooleanOrAStringAndNothingElse() throws {
+        let values = try ServerSettings.values(Data(#"{"ok": true, "values": {"a": true, "b": "15", "c": 1, "d": [1]}}"#.utf8))
+        XCTAssertEqual(values, ["a": .on(true), "b": .choice("15")])
+        XCTAssertThrowsError(try ServerSettings.values(Data(#"{"ok": true}"#.utf8)))
+        XCTAssertEqual(AppInfo.licence, "Apache License 2.0")
+    }
+
+    func testAServersOwnSectionPageIsShownInThePairingsStoreAndCountsAsNoButton() async throws {
+        let (paired, token) = try await pairedWithExample()
+        let pages = try host(paired, token: token)
+        XCTAssertNil(pages.sectionView("/about"), "nothing before the pages are prepared")
+        await pages.prepared()
+        XCTAssertNil(pages.sectionView("//elsewhere.example/"), "only a path on the server")
+        let view = try XCTUnwrap(pages.sectionView("/about"))
+        XCTAssertTrue(pages.sectionView("/about") === view, "made once")
+        XCTAssertTrue(view.configuration.websiteDataStore === pages.store, "in the pairing's own store")
+        try await until("the section's page loaded") { !view.isLoading && view.url?.path == "/about" }
+        XCTAssertFalse(pages.loaded.contains("about"), "a section's page is no page button's")
+        XCTAssertEqual(pages.opened, ["home"])
+        pages.close()
+        XCTAssertNil(pages.sectionView("/about"), "closed, the host shows nothing more")
+    }
+
     // -- one server, two users ------------------------------------------------------------------------
 
     func testOneServerPairedAsTwoUsersHoldsTwoPairingsAndSettingsSwitchesBetweenThem() async throws {
