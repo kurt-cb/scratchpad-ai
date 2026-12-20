@@ -135,9 +135,14 @@ final class PairingStore: ObservableObject {
         let pairing: Pairing
         let replaced: [Pairing]
 
-        /// The pairing whose server, at the address paired with, now presents another key.
+        /// The pairings whose server, at the address paired with, now presents another key: one for
+        /// each user that was paired there.
+        var keyChangedFrom: [Pairing] {
+            replaced.filter { $0.address == pairing.address && $0.pin != pairing.pin }
+        }
+
         var keyChangedFor: Pairing? {
-            replaced.first { $0.address == pairing.address && $0.pin != pairing.pin }
+            keyChangedFrom.first
         }
 
         var keyChanged: Bool {

@@ -356,6 +356,28 @@ final class WebPagesTests: XCTestCase {
         await model.settled()
     }
 
+    func testAnotherKeyReplacingSeveralUsersPairingsSaysHowMany() async throws {
+        let defaults = freshDefaults()
+        let store = PairingStore(defaults: defaults, secrets: MemoryStore())
+        let model = AppModel(store: store, defaults: defaults, asks: false)
+        let address = ServerAddress(host: "127.0.0.1", port: 9)
+        for user in ["user1", "user2"] {
+            var old = pairing(address, pin: String(repeating: "0", count: 64), profile: page)
+            old.user = user
+            _ = try store.add(old, token: "EXAMPLE-\(user)")
+        }
+        var new = pairing(address, pin: String(repeating: "1", count: 64), profile: page)
+        new.user = "user1"
+        XCTAssertNil(model.keep(new, token: "EXAMPLE-new"))
+        XCTAssertEqual(store.pairings.map(\.pin), [new.pin], "both users' pairings with the old key went")
+        let said = model.words?.words ?? "nothing said"
+        XCTAssertNotNil(said.range(of: "presents another key than when Example was paired with it, "
+                                       + "so Example took the place of all 2 pairings there."), said)
+        model.words = nil
+        for kept in store.pairings { model.forget(kept.id) }
+        await model.settled()
+    }
+
     // -- a page loading while a store is removed ------------------------------------------------------
 
     func testAPageLoadsWhileAnotherStoresRemovalIsTried() async throws {

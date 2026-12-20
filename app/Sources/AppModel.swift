@@ -244,9 +244,11 @@ final class AppModel: ObservableObject {
         let fromSheet = pairingSheet
         pairingSheet = false
         open(kept.pairing.id)
-        if let old = kept.keyChangedFor {
+        let gone = kept.keyChangedFrom
+        if let old = gone.first {
+            let place = gone.count == 1 ? "that pairing's place" : "the place of all \(gone.count) pairings there"
             let said = ViewerError.words("The server at \(old.address.shown) presents another key than when \(old.name) "
-                                         + "was paired with it, so \(kept.pairing.name) took that pairing's place.",
+                                         + "was paired with it, so \(kept.pairing.name) took \(place).",
                                          fix: "If you didn't expect the server to change, forget \(kept.pairing.name).")
             if fromSheet { afterPairingSheet = said } else { words = said }
         }
