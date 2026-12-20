@@ -407,6 +407,8 @@ struct SettingsView: View {
                     }
                 }
                 Section {
+                    // The build, in plain sight: TestFlight's builds share one version.
+                    LabeledContent("This app", value: "version \(AppInfo.version), build \(AppInfo.build)")
                     NavigationLink("About") {
                         AboutView(host: host)
                     }

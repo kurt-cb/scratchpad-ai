@@ -381,11 +381,25 @@ final class WebPagesTests: XCTestCase {
         let defaults = freshDefaults()
         let store = PairingStore(defaults: defaults, secrets: MemoryStore())
         let model = AppModel(store: store, defaults: defaults)
+        // As the app's sheets do it: the first from the pairing sheet, the second from Settings'
+        // "Pair with another server", once Settings has gone.
+        model.pairingSheet = true
         let first = await model.pair(typed: asUser1.address.shown, code: asUser1.code)
         XCTAssertNil(first?.words)
+        XCTAssertFalse(model.pairingSheet)
+        model.pairingSheetGone()
+        model.settingsSheet = true
+        model.pairAnother()
+        model.settingsGone()
+        XCTAssertTrue(model.pairingSheet, "the pairing sheet comes once Settings has gone")
         let second = await model.pair(typed: asUser2.address.shown, code: asUser2.code)
         XCTAssertNil(second?.words)
+        model.pairingSheetGone()
         XCTAssertEqual(store.pairings.map(\.user), ["user1", "user2"], "pairing as user2 kept user1's pairing")
+        XCTAssertEqual(store.pairings.map(\.detail), ["as user1, at \(asUser1.address.shown)", "as user2, at \(asUser2.address.shown)"],
+                       "Settings' two rows say whose each is")
+        let again = PairingStore(defaults: defaults, secrets: MemoryStore())
+        XCTAssertEqual(again.pairings.map(\.user), ["user1", "user2"], "both are kept, with their users, past a restart")
         XCTAssertNil(model.words, "neither took the other's place")
         let user1 = store.pairings[0]
         let user2 = store.pairings[1]
