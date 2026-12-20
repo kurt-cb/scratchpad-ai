@@ -323,10 +323,15 @@ final class WebPagesTests: XCTestCase {
         let (paired, token) = try await pairedWithExample()
         guard case let .items(_, path)? = paired.profile?.settings else { return XCTFail("the example declares settings") }
         let settings = ServerSettings(pairing: paired, token: token, values: path)
+        XCTAssertFalse(settings.canChange, "nothing can be changed before the server's values are read")
+        await settings.set("code-life", to: .choice("15"))
+        XCTAssertEqual(settings.values, [:], "a change before the read sends nothing")
         await settings.read()
+        XCTAssertTrue(settings.canChange)
         XCTAssertNil(settings.words?.words)
         XCTAssertEqual(settings.values["home-context"], .on(true))
-        // The check's example servers give their codes an hour, so this one's code life reads 60.
+        // The check's example servers give their codes an hour, so this one's code life reads 60,
+        // the change tried before the read having reached nothing.
         let first = try XCTUnwrap(settings.values["code-life"])
         XCTAssertEqual(first, .choice("60"))
         await settings.set("code-life", to: .choice("15"))
@@ -342,6 +347,7 @@ final class WebPagesTests: XCTestCase {
         let stranger = ServerSettings(pairing: paired, token: nil, values: path)
         await stranger.read()
         XCTAssertNotNil(stranger.words?.words.range(of: "token"))
+        XCTAssertFalse(stranger.canChange, "values never read can't be changed")
     }
 
     func testAValueIsABooleanOrAStringAndNothingElse() throws {

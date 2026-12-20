@@ -450,7 +450,7 @@ struct ServerSettingsSection: View {
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: 4) {
                         control(item)
-                            .disabled(settings.setting != nil)
+                            .disabled(!settings.canChange)
                         if let help = item.help {
                             Text(help).font(.caption).foregroundStyle(.secondary)
                         }

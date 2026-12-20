@@ -34,6 +34,14 @@ final class ServerSettings: ObservableObject {
     @Published private(set) var words: ViewerError?
     /// The setting being set now, if any.
     @Published private(set) var setting: String?
+    /// Whether the server has answered with the values: until then none is shown as the server's.
+    @Published private(set) var answered = false
+
+    /// Whether a setting can be changed now: once the values are the server's, and while none is
+    /// being set.
+    var canChange: Bool {
+        answered && setting == nil
+    }
 
     private let pairing: Pairing
     private let token: String?
@@ -54,7 +62,9 @@ final class ServerSettings: ObservableObject {
     }
 
     /// Set one setting. The values shown are the server's answer, or as before when it refused.
+    /// Nothing is sent before the values have been read, or while another is being set.
     func set(_ id: String, to value: SettingValue) async {
+        guard canChange else { return }
         setting = id
         defer { setting = nil }
         await answered { try await self.client.request(self.pairing.address, pin: self.pairing.pin, method: "POST",
@@ -72,6 +82,7 @@ final class ServerSettings: ObservableObject {
             let (status, data) = try await ask()
             guard status == 200 else { throw ViewerError.refusal(data, status: status) }
             values = try ServerSettings.values(data)
+            answered = true
             words = nil
         } catch let e as ViewerError {
             words = e
