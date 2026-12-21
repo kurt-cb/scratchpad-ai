@@ -13,6 +13,9 @@ needed to change it.
   or scanned from its QR code.
   - The server's key is read with a TLS handshake alone, and from then on every request goes only
     to that key: the app's own, through URLSession, and the pages', through WKWebView.
+  - The key alone decides, never an authority or the name on the certificate, so App Transport
+    Security is off (`NSAllowsArbitraryLoads`), and the app refuses plain http itself: its own
+    requests and their redirects go over https only.
   - A name that a Bonjour advertisement names takes the host name and port it advertises; any other
     name with no port takes 443. The pairing screen lists the servers it finds.
   - A found server is paired by its host name, such as `server.local`, never by an address of one
@@ -73,6 +76,8 @@ Every push is built by `.github/workflows/check.yml` on GitHub's macOS runner:
   the pinned key.
   - The check sets `VIEWER_CHECK=1`, so a test that would skip for want of a server or the
     Keychain fails instead, and the check fails if any test skips.
+  - The check maps `example-server.test` to the runner, and passes it as `EXAMPLE_NAME`: a server
+    reached by a dotted name its certificate doesn't carry is trusted by its key alone.
 
 XcodeGen there is a pinned release, checked against its sha256.
 

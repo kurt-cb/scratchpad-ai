@@ -1,7 +1,8 @@
 import Foundation
 
 /// The app's own requests to a server: reading its key, pairing, and asking what it knows of this
-/// device. Every request after the key is read goes through the pinned key, or not at all.
+/// device. Every request is over https, and after the key is read goes through the pinned key, or
+/// not at all.
 ///
 /// References: docs/DESIGN.md, section 1
 struct PairingClient {
@@ -20,7 +21,9 @@ struct PairingClient {
         let delegate = PinnedDelegate(pin: nil)
         let session = URLSession(configuration: configuration(), delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        guard let url = address.url("/") else { throw ViewerError.words("\(address.shown) isn't an address.", fix: nil) }
+        guard let url = address.url("/"), Pin.secure(url) else {
+            throw ViewerError.words("\(address.shown) isn't an address.", fix: nil)
+        }
         do {
             _ = try await session.data(from: url)
         } catch {
@@ -35,7 +38,9 @@ struct PairingClient {
     func request(_ address: ServerAddress, pin: String, method: String = "GET", path: String,
                  token: String? = nil, json: [String: Any]? = nil,
                  headers: [String: String] = [:]) async throws -> (Int, Data) {
-        guard let url = address.url(path) else { throw ViewerError.words("\(address.shown) isn't an address.", fix: nil) }
+        guard let url = address.url(path), Pin.secure(url) else {
+            throw ViewerError.words("\(address.shown) isn't an address.", fix: nil)
+        }
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = method
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }

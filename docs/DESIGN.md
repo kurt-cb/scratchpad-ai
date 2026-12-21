@@ -73,6 +73,13 @@ well-known paths, the page bridge's name and the schemas' `$id`, and changes the
   - Every path in every body is a path on that server, from its root. The schemas refuse a scheme,
     a leading `//`, a backslash and a space.
   - Every request the app makes goes through the key it pinned at pairing.
+    - The app trusts a server by that key alone, never by a certificate authority or the name on
+      the certificate. So the system's own check of the authority and the name is turned off: on
+      iOS, App Transport Security's `NSAllowsArbitraryLoads`. A server's name can't be listed ahead
+      of time, and its certificate may be self-signed or name another host.
+    - With that check off, the app refuses plain http itself: its own requests go over https only,
+      a redirect is followed only over https, and a page's loads and navigations pass only over
+      https or wss.
   - A page that tries to go elsewhere is stopped, and the app says where it tried to go and why.
   - A sub-resource from another server is blocked without being recorded. The server's own, over
     https or wss, and what stays in the page (`about:`, `blob:`, `data:`) pass. Only a page's

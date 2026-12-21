@@ -86,6 +86,7 @@ jobs:
           check "the build number" "$(info CFBundleVersion)" "$BUILD_NUMBER"
           check "the icon" "$(info 'CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconName')" "AppIcon"
           check "export compliance" "$(info ITSAppUsesNonExemptEncryption)" "false"
+          check "the system's transport rules, off for trust by key" "$(info NSAppTransportSecurity:NSAllowsArbitraryLoads)" "true"
           test -f "$app/Assets.car" || { echo "::error title=Archive::the app has no compiled assets"; exit 1; }
           plutil -lint app/ExportOptions.plist
           export_option() { /usr/libexec/PlistBuddy -c "Print :$1" app/ExportOptions.plist; }
@@ -104,6 +105,10 @@ jobs:
           xcrun simctl bootstatus "$id" -b
       - name: the example servers the tests pair with, whose codes last an hour
         run: |
+          # A dotted name for this machine, as a server's own name is, which no certificate names.
+          echo "127.0.0.1 example-server.test" | sudo tee -a /etc/hosts
+          sudo dscacheutil -flushcache
+          sudo killall -HUP mDNSResponder || true
           python3 tools/serve-examples.py 4 > "$RUNNER_TEMP/example-servers.txt" 2> "$RUNNER_TEMP/example-servers.log" &
           for i in $(seq 1 600); do test -s "$RUNNER_TEMP/example-servers.txt" && break; sleep 1; done
           test -s "$RUNNER_TEMP/example-servers.txt" || { cat "$RUNNER_TEMP/example-servers.log"; exit 1; }
@@ -112,6 +117,7 @@ jobs:
         run: |
           set -o pipefail
           TEST_RUNNER_EXAMPLE_SERVERS="$(cat "$RUNNER_TEMP/example-servers.txt")" TEST_RUNNER_VIEWER_CHECK=1 \
+            TEST_RUNNER_EXAMPLE_NAME=example-server.test \
             xcodebuild test-without-building -project app/Viewer.xcodeproj -scheme Viewer \
             -destination "id=$SIMULATOR" -derivedDataPath build 2>&1 | tee test.log \
             || { python3 .github/annotate.py xcode test.log; exit 1; }

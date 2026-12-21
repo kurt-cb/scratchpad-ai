@@ -35,6 +35,10 @@ targets:
         NSBonjourServices:
           - _viewer._tcp
         NSCameraUsageDescription: The camera reads a server's pairing code from its screen.
+        # A server is trusted by the key pinned at pairing, never by an authority or the name on its
+        # certificate, so the system's transport rules are off. The app refuses plain http itself.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
         ITSAppUsesNonExemptEncryption: false
     settings:
       base:

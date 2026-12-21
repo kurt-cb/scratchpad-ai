@@ -61,6 +61,25 @@ final class ExampleServerTests: XCTestCase {
         }
     }
 
+    /// The name the check maps to this machine, which no certificate the example makes names.
+    private func dottedName() throws -> String {
+        if let name = ProcessInfo.processInfo.environment["EXAMPLE_NAME"], !name.isEmpty { return name }
+        if ProcessInfo.processInfo.environment["VIEWER_CHECK"] == "1" {
+            throw ViewerError.words("The check didn't name this machine for the example servers.", fix: nil)
+        }
+        throw XCTSkip("no name for this machine: the check maps one and passes EXAMPLE_NAME")
+    }
+
+    func testAServerReachedByAnyNameIsTrustedByItsKeyAlone() async throws {
+        let s = try server(1)
+        let address = ServerAddress(host: try dottedName(), port: s.address.port)
+        let client = PairingClient()
+        let pin = try await client.readKey(address)
+        XCTAssertEqual(pin, s.pin)
+        let (status, _) = try await client.request(address, pin: pin, path: "\(PairingClient.wellKnown)/me")
+        XCTAssertEqual(status, 401, "the server answered through the pinned key, by a name its certificate doesn't carry")
+    }
+
     func testAServerPresentingAnotherKeyIsSentNothing() async throws {
         let s = try server(1)
         let pairing = Pairing(id: UUID(), address: s.address, pin: String(repeating: "0", count: 64), deviceId: "x",

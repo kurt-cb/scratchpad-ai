@@ -24,4 +24,36 @@ final class PinTests: XCTestCase {
         XCTAssertNil(Pin.of(certificate: Data()))
         XCTAssertNil(Pin.of(certificate: Data([0x30, 0x84, 0xFF, 0xFF, 0xFF, 0xFF])))
     }
+
+    func testTheAppsOwnRequestsGoOverHttpsOnly() {
+        XCTAssertTrue(Pin.secure(URL(string: "https://example.org:8443/a")))
+        XCTAssertTrue(Pin.secure(URL(string: "HTTPS://example.org/")))
+        XCTAssertFalse(Pin.secure(URL(string: "http://example.org:8443/a")))
+        XCTAssertFalse(Pin.secure(URL(string: "HTTP://example.org/")))
+        XCTAssertFalse(Pin.secure(URL(string: "wss://example.org/live")))
+        XCTAssertFalse(Pin.secure(URL(string: "ftp://example.org/a")))
+        XCTAssertFalse(Pin.secure(URL(string: "example.org/a")))
+        XCTAssertFalse(Pin.secure(nil))
+    }
+
+    func testARedirectIsFollowedOnlyOverHttps() async throws {
+        let delegate = PinnedDelegate(pin: rsaPin)
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let from = try XCTUnwrap(URL(string: "https://example.org:8443/a"))
+        let task = session.dataTask(with: from)
+        let moved = try XCTUnwrap(HTTPURLResponse(url: from, statusCode: 302, httpVersion: "HTTP/1.1", headerFields: nil))
+        let cases: [(String, Bool)] = [
+            ("https://example.org:8443/b", true),
+            ("https://example.net/b", true),
+            ("http://example.org:8443/b", false),
+            ("HTTP://example.net/", false),
+            ("ftp://example.org/b", false),
+        ]
+        for (to, followed) in cases {
+            let next = URLRequest(url: try XCTUnwrap(URL(string: to)))
+            let got = await delegate.urlSession(session, task: task, willPerformHTTPRedirection: moved, newRequest: next)
+            XCTAssertEqual(got?.url?.absoluteString, followed ? to : nil, to)
+        }
+    }
 }
