@@ -117,6 +117,12 @@ final class AppModel: ObservableObject {
         defaults.object(forKey: "viewer.speaker.\(id.uuidString)") as? Bool ?? true
     }
 
+    /// Turn the speaker switch on or off for a pairing. Only the person does: no command changes it.
+    func setSpeaker(_ on: Bool, for id: UUID) {
+        objectWillChange.send()
+        defaults.set(on, forKey: "viewer.speaker.\(id.uuidString)")
+    }
+
     /// The channel, with the voice's commands, for a profile that has both.
     private func startChannel(_ pairing: Pairing, profile: Profile, token: String) {
         guard let path = profile.features.channel?.path, profile.features.voice != nil else { return }
