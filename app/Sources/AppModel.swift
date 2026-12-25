@@ -35,6 +35,9 @@ final class AppModel: ObservableObject {
     private let defaults: UserDefaults
     private let asks: Bool
     private var watching: AnyCancellable?
+    /// The open pairing's channel and voice, when its profile has both.
+    private var channel: Channel?
+    private var voice: VoicePlayer?
 
     /// - Parameter asks: ask the server what it knows of the device each time a pairing opens.
     init(store: PairingStore = PairingStore(), defaults: UserDefaults = .standard,
@@ -91,6 +94,7 @@ final class AppModel: ObservableObject {
         let host = PageHost(pairing: pairing, profile: profile, token: token, stopped: stopped)
         openHost = host
         host.start()
+        startChannel(pairing, profile: profile, token: token)
         if asking {
             ask(pairing, token: token)
         }
@@ -99,7 +103,38 @@ final class AppModel: ObservableObject {
     /// The app came back to the foreground: the open pairing's server is asked again, as at a start.
     func cameForward() {
         guard let pairing = openHost?.pairing, let token = store.token(for: pairing.id) else { return }
+        channel?.start()
         ask(pairing, token: token)
+    }
+
+    /// The app went to the background: the channel stops asking until it's in front again.
+    func wentAway() {
+        channel?.stop()
+    }
+
+    /// Whether the speaker switch is on for a pairing: on until the person turns it off.
+    func speakerOn(_ id: UUID) -> Bool {
+        defaults.object(forKey: "viewer.speaker.\(id.uuidString)") as? Bool ?? true
+    }
+
+    /// The channel, with the voice's commands, for a profile that has both.
+    private func startChannel(_ pairing: Pairing, profile: Profile, token: String) {
+        guard let path = profile.features.channel?.path, profile.features.voice != nil else { return }
+        let client = client
+        let voice = VoicePlayer(fetch: { sound in
+            let (status, data) = try await client.request(pairing.address, pin: pairing.pin, path: sound, token: token)
+            guard status == 200 else { throw ViewerError.refusal(data, status: status) }
+            return data
+        }, speakerOn: { [weak self] in self?.speakerOn(pairing.id) ?? true })
+        let transport = PinnedChannelTransport(pairing: pairing, token: token, path: path,
+                                               waitS: profile.features.channel?.waitS ?? 25)
+        let channel = Channel(transport: transport, doers: voice.doers, unpaired: { [weak self] e in
+            self?.cannotOpen(pairing.id, .words("\(pairing.name) no longer knows this device: \(e.words)",
+                                                fix: "Pair again, with the code the server shows."))
+        })
+        self.voice = voice
+        self.channel = channel
+        channel.start()
     }
 
     /// Go back to the list of pairings.
@@ -117,6 +152,10 @@ final class AppModel: ObservableObject {
     }
 
     private func closeOpen() {
+        channel?.stop()
+        channel = nil
+        voice?.stop()
+        voice = nil
         openHost?.close()
         openHost = nil
         settingsSheet = false
