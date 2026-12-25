@@ -37,6 +37,11 @@ final class AppModel: ObservableObject {
     private var watching: AnyCancellable?
     /// The open pairing's channel and voice, when its profile has both.
     private var channel: Channel?
+    /// The mic, open only while a talk button is held, and the turn it's sending.
+    private let mic = Mic()
+    private var talking: TalkSender?
+    /// The talk button held now, by its id.
+    @Published private(set) var talkingTo: String?
     private var voice: VoicePlayer?
 
     /// - Parameter asks: ask the server what it knows of the device each time a pairing opens.
@@ -109,6 +114,7 @@ final class AppModel: ObservableObject {
 
     /// The app went to the background: the channel stops asking until it's in front again.
     func wentAway() {
+        talkReleased()
         channel?.stop()
     }
 
@@ -143,6 +149,60 @@ final class AppModel: ObservableObject {
         channel.start()
     }
 
+    // -- the talk path -----------------------------------------------------------------------------
+
+    /// The person pressed a talk button: the mic opens, and the turn goes to the server as it's said.
+    func talkPressed(_ button: Profile.Button) {
+        guard talking == nil, case let .talk(target, _) = button.kind, let host = openHost,
+              let path = host.profile.features.talk?.path, let token = store.token(for: host.pairing.id)
+        else { return }
+        let pairing = host.pairing
+        let client = client
+        let sender = TalkSender(path: path, target: target) { query, body in
+            try await client.request(pairing.address, pin: pairing.pin, method: "POST", path: query,
+                                     token: token, body: body)
+        }
+        talking = sender
+        talkingTo = button.id
+        Task { [weak self] in
+            let allowed = await Mic.allowed()
+            guard let self, self.talking === sender else { return }
+            guard allowed else {
+                self.talkStopped(.words("This app isn't allowed to use the mic.",
+                                        fix: "Allow it in the iPad's Settings, under this app."))
+                return
+            }
+            do {
+                try self.mic.start { [weak sender] pcm in sender?.take(pcm) }
+            } catch let e as ViewerError {
+                self.talkStopped(e)
+            } catch {
+                self.talkStopped(.words("This iPad's mic wouldn't start.", fix: nil))
+            }
+        }
+    }
+
+    /// The person let go: the mic closes, and the turn's last part is sent. A turn the server ended
+    /// is said in its words.
+    func talkReleased() {
+        guard let sender = talking else { return }
+        mic.close()
+        talking = nil
+        talkingTo = nil
+        Task { [weak self] in
+            if case let .ended(why) = await sender.finish() {
+                self?.openHost?.words = .words(why, fix: nil)
+            }
+        }
+    }
+
+    private func talkStopped(_ why: ViewerError) {
+        mic.close()
+        talking = nil
+        talkingTo = nil
+        openHost?.words = why
+    }
+
     /// Go back to the list of pairings.
     func showList() {
         closeOpen()
@@ -158,6 +218,9 @@ final class AppModel: ObservableObject {
     }
 
     private func closeOpen() {
+        mic.close()
+        talking = nil
+        talkingTo = nil
         if let channel { Task { await channel.farewell() } }
         channel = nil
         voice?.stop()
