@@ -91,8 +91,8 @@ needed to change it.
 
 Every push is built by `.github/workflows/check.yml` on GitHub's macOS runner:
 - the app archived for iPad with no signing;
-- its tests on an iPad simulator, pairing with four example servers that `tools/serve-examples.py`
-  starts on the runner, and a fifth that pairs devices as users, and loading their pages through
+- its tests on an iPad simulator, pairing with five example servers that `tools/serve-examples.py`
+  starts on the runner, and a sixth that pairs devices as users, and loading their pages through
   the pinned key.
   - The check sets `VIEWER_CHECK=1`, so a test that would skip for want of a server or the
     Keychain fails instead, and the check fails if any test skips.
@@ -139,6 +139,6 @@ simulator's tests pass (the `testflight` job):
 
 For the tests that pair, start example servers first, and pass them to the tests:
 
-    python3 tools/serve-examples.py 4      # prints port:code:pin,…, the users' server last, twice
+    python3 tools/serve-examples.py 5      # prints port:code:pin,…, the users' server last, twice
     TEST_RUNNER_EXAMPLE_SERVERS=<that line> xcodebuild test -project app/Viewer.xcodeproj \
         -scheme Viewer -destination 'platform=iOS Simulator,name=<an iPad>'

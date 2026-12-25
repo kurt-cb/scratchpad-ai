@@ -109,7 +109,7 @@ jobs:
           echo "127.0.0.1 example-server.test" | sudo tee -a /etc/hosts
           sudo dscacheutil -flushcache
           sudo killall -HUP mDNSResponder || true
-          python3 tools/serve-examples.py 4 > "$RUNNER_TEMP/example-servers.txt" 2> "$RUNNER_TEMP/example-servers.log" &
+          python3 tools/serve-examples.py 5 > "$RUNNER_TEMP/example-servers.txt" 2> "$RUNNER_TEMP/example-servers.log" &
           for i in $(seq 1 600); do test -s "$RUNNER_TEMP/example-servers.txt" && break; sleep 1; done
           test -s "$RUNNER_TEMP/example-servers.txt" || { cat "$RUNNER_TEMP/example-servers.log"; exit 1; }
           echo "The example servers started in ${i} s."
