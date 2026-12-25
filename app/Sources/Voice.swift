@@ -125,9 +125,9 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
             current = turn
             return true
         }
-        if turn.alarm && !now.alarm {
+        if turn.alarm {
             waiting.insert(turn, at: waiting.firstIndex { !$0.alarm } ?? waiting.count)
-            end(now, why: "It was stopped for an alarm.")
+            if !now.alarm { end(now, why: "It was stopped for an alarm.") }
         } else {
             waiting.append(turn)
         }
