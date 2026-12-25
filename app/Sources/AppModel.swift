@@ -43,6 +43,9 @@ final class AppModel: ObservableObject {
     /// The talk button held now, by its id.
     @Published private(set) var talkingTo: String?
     private var voice: VoicePlayer?
+    /// When the channel was last told what's shown, and the telling waiting for its second.
+    private var stateTold = Date.distantPast
+    private var stateLater: Task<Void, Never>?
 
     /// - Parameter asks: ask the server what it knows of the device each time a pairing opens.
     init(store: PairingStore = PairingStore(), defaults: UserDefaults = .standard,
@@ -127,6 +130,52 @@ final class AppModel: ObservableObject {
     func setSpeaker(_ on: Bool, for id: UUID) {
         objectWillChange.send()
         defaults.set(on, forKey: "viewer.speaker.\(id.uuidString)")
+        if openHost?.pairing.id == id { tellState() }
+    }
+
+    /// The mic button's mode for a pairing: the one the person chose, else the profile's first.
+    /// Nil when the profile has no mic, or offers no mode this app gives.
+    func micMode(_ id: UUID, profile: Profile) -> MicMode? {
+        let offered = MicMode.offered(profile.features.mic)
+        if let kept = defaults.string(forKey: "viewer.mic.\(id.uuidString)").flatMap(MicMode.init(rawValue:)),
+           offered.contains(kept) {
+            return kept
+        }
+        return MicMode.first(profile.features.mic)
+    }
+
+    /// The person chose the mic's mode for a pairing. No command changes it.
+    func setMicMode(_ mode: MicMode, for id: UUID) {
+        objectWillChange.send()
+        defaults.set(mode.rawValue, forKey: "viewer.mic.\(id.uuidString)")
+        if openHost?.pairing.id == id { tellState() }
+    }
+
+    /// What the open pairing shows now, as the channel's `state` event.
+    func shownState() -> [String: Any]? {
+        guard let host = openHost else { return nil }
+        let button = host.profile.pages.first(where: { $0.id == host.shown })
+        var url = button?.path ?? "/"
+        if let loaded = host.view(host.shown)?.url?.path, loaded.hasPrefix("/") { url = loaded }
+        return Channel.state(button: host.shown, url: url,
+                             foreground: UIApplication.shared.applicationState != .background,
+                             mic: micMode(host.pairing.id, profile: host.profile),
+                             speakerOn: host.profile.features.voice != nil ? speakerOn(host.pairing.id) : nil)
+    }
+
+    /// Tells the open pairing's channel what's shown, at most once a second: a change within the
+    /// second is told at its end, once.
+    func tellState() {
+        guard let channel, stateLater == nil else { return }
+        let wait = max(0, 1 - Date().timeIntervalSince(stateTold))
+        stateLater = Task { [weak self] in
+            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+            guard let self else { return }
+            self.stateLater = nil
+            guard self.channel === channel, let state = self.shownState() else { return }
+            self.stateTold = Date()
+            await channel.tell(state)
+        }
     }
 
     /// The channel, with the voice's commands, for a profile that has both.
@@ -140,7 +189,8 @@ final class AppModel: ObservableObject {
         }, speakerOn: { [weak self] in self?.speakerOn(pairing.id) ?? true })
         let transport = PinnedChannelTransport(pairing: pairing, token: token, path: path,
                                                waitS: profile.features.channel?.waitS ?? 25)
-        let channel = Channel(transport: transport, doers: voice.doers, unpaired: { [weak self] e in
+        let channel = Channel(transport: transport, doers: voice.doers, state: { [weak self] in self?.shownState() },
+                              unpaired: { [weak self] e in
             self?.cannotOpen(pairing.id, .words("\(pairing.name) no longer knows this device: \(e.words)",
                                                 fix: "Pair again, with the code the server shows."))
         })
@@ -218,6 +268,8 @@ final class AppModel: ObservableObject {
     }
 
     private func closeOpen() {
+        stateLater?.cancel()
+        stateLater = nil
         mic.close()
         talking = nil
         talkingTo = nil

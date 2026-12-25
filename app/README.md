@@ -72,6 +72,12 @@ needed to change it.
   - The sound goes as it's said, in numbered parts of 16 kHz mono PCM, the last marked as the end.
     A part the server refuses ends the turn, and the app says why in the server's words.
   - The reply comes back as `play` on the channel.
+- **Shows the mic button,** when its profile has `mic`, with the modes it gives: mute and push to
+  talk. Open mic waits for the page bridge.
+  - A tap opens the modes. The mode is kept per pairing, starts at the profile's `start` the first
+    time, and only the person changes it.
+  - The channel's `state` event says the mode, the speaker switch, the page shown and its path,
+    after each hello and at most once a second when one changes. No page hears the mode yet.
 - **Says in words** every refusal a server gives, and every address it stops a page going to.
   - A sub-resource from another server is blocked by a WebKit content rule, which can't report it,
     so it isn't recorded. The server's own, over https or wss, and `about:`, `blob:` and `data:`
@@ -79,8 +85,8 @@ needed to change it.
   - If WebKit can't compile those rules, no page opens, and the app says why.
 
 **Not yet:**
-- the channel's other commands and its `state` event, the mic's modes for the pages, and photos
-  asked for;
+- the channel's other commands, and photos asked for;
+- the page bridge, so the pages hear the mic's mode, and open mic with it;
 - looking for a paired server by Bonjour again when its address changes;
 - removing a forgotten pairing's web data store at once while another pairing's page loads. WebKit
   may keep the store until the next start, which removes it, and the app says so meanwhile.

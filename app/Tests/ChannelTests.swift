@@ -122,6 +122,21 @@ final class ChannelTests: XCTestCase {
     }
 
     @MainActor
+    func testWhatsShownGoesAfterEachHelloAndNothingIsToldBeforeHello() async {
+        let server = FakeServer(polls: [.success(answer("e1", 1, [])), .success(answer("e2", 1, []))])
+        var shown = 0
+        let channel = Channel(transport: server, doers: [:], hello: { _ in ["event": "hello"] },
+                              state: { shown += 1; return ["event": "state", "n": shown] },
+                              unpaired: { _ in }, sleep: { _ in })
+        await channel.tell(["event": "state"])
+        XCTAssertTrue(server.posted.isEmpty, "nothing is told before hello")
+        await channel.run()
+        XCTAssertEqual(server.posted.map { $0.map { $0["event"] as? String } }, [["hello", "state"], ["hello", "state"]],
+                       "a server that started its numbering again is greeted again, with what's shown")
+        XCTAssertEqual(server.posted[1][1]["n"] as? Int, 2)
+    }
+
+    @MainActor
     func testFarewellStopsAndSaysBye() async {
         let server = FakeServer(polls: [])
         let channel = Channel(transport: server, doers: [:], unpaired: { _ in })
