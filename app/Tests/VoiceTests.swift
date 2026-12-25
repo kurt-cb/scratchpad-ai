@@ -43,6 +43,21 @@ final class VoiceTests: XCTestCase {
     }
 
     @MainActor
+    func testTheSpeakerSwitchIsKeptForEachPairingAndStartsOn() {
+        let suite = "viewer-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = AppModel(store: PairingStore(defaults: defaults, secrets: MemoryStore()), defaults: defaults, asks: false)
+        let one = UUID(), two = UUID()
+        XCTAssertTrue(model.speakerOn(one))
+        model.setSpeaker(false, for: one)
+        XCTAssertFalse(model.speakerOn(one))
+        XCTAssertTrue(model.speakerOn(two))
+        let again = AppModel(store: PairingStore(defaults: defaults, secrets: MemoryStore()), defaults: defaults, asks: false)
+        XCTAssertFalse(again.speakerOn(one))
+    }
+
+    @MainActor
     func testAPlayWithNoSoundIsRefusedInWords() async {
         let voice = VoicePlayer(fetch: { _ in Data() }, speakerOn: { true })
         guard case let .refused(words, _) = await voice.play(["text": "Hello."]) else { return XCTFail("taken") }

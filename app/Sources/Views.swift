@@ -290,6 +290,21 @@ struct ServerView: View {
                 }
                 .accessibilityIdentifier("button-\(button.id)")
             }
+            if host.profile.features.voice != nil {
+                let on = model.speakerOn(host.pairing.id)
+                Button {
+                    model.setSpeaker(!on, for: host.pairing.id)
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: on ? "speaker.wave.2" : "speaker.slash")
+                        Text("Speaker").font(.caption)
+                    }
+                    .frame(minWidth: 64, minHeight: 44)
+                    .foregroundStyle(tint)
+                }
+                .accessibilityIdentifier("speaker")
+                .accessibilityValue(on ? "On" : "Off")
+            }
             if model.store.pairings.count > 1 {
                 Button {
                     model.showList()
