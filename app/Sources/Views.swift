@@ -275,6 +275,34 @@ struct ServerView: View {
     private var tint: Color { Color(hex: host.profile.theme?.text) ?? .primary }
     private var accent: Color { Color(hex: host.profile.theme?.accent) ?? .accentColor }
 
+    /// A talk button: held, or pressed once to start and again to end, as the profile says.
+    @ViewBuilder
+    private func talkButton(_ button: Profile.Button) -> some View {
+        let held = model.talkingTo == button.id
+        let label = VStack(spacing: 2) {
+            icon(button.icon)
+            Text(button.label).font(.caption)
+        }
+        .frame(minWidth: 64, minHeight: 44)
+        .foregroundStyle(held ? accent : tint)
+        if button.holds {
+            label
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { _ in model.talkPressed(button) }
+                    .onEnded { _ in model.talkReleased() })
+                .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier("talk-\(button.id)")
+                .accessibilityValue(held ? "Talking" : "")
+        } else {
+            Button {
+                if held { model.talkReleased() } else { model.talkPressed(button) }
+            } label: { label }
+                .accessibilityIdentifier("talk-\(button.id)")
+                .accessibilityValue(held ? "Talking" : "")
+        }
+    }
+
     private var bar: some View {
         HStack(spacing: 4) {
             ForEach(host.profile.pages) { button in
@@ -289,6 +317,9 @@ struct ServerView: View {
                     .foregroundStyle(button.id == host.shown ? accent : tint)
                 }
                 .accessibilityIdentifier("button-\(button.id)")
+            }
+            ForEach(host.profile.talks) { button in
+                talkButton(button)
             }
             if host.profile.features.voice != nil {
                 let on = model.speakerOn(host.pairing.id)

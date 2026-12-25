@@ -36,7 +36,7 @@ struct PairingClient {
 
     /// One request through the pinned key: its status and body.
     func request(_ address: ServerAddress, pin: String, method: String = "GET", path: String,
-                 token: String? = nil, json: [String: Any]? = nil,
+                 token: String? = nil, json: [String: Any]? = nil, body: Data? = nil,
                  headers: [String: String] = [:]) async throws -> (Int, Data) {
         guard let url = address.url(path), Pin.secure(url) else {
             throw ViewerError.words("\(address.shown) isn't an address.", fix: nil)
@@ -48,6 +48,9 @@ struct PairingClient {
         if let json {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: json)
+        } else if let body {
+            request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
         }
         let delegate = PinnedDelegate(pin: pin)
         let session = URLSession(configuration: configuration(), delegate: delegate, delegateQueue: nil)

@@ -65,6 +65,12 @@ needed to change it.
   - The speaker switch is on the bar, kept per pairing, and only the person changes it.
   - Closing or forgetting the pairing says `bye`. A server that no longer knows the device closes
     the pairing, with why.
+- **Sends a talk button's turn to the server's talk path,** when its profile has `talk`.
+  - The mic opens only while the button is held, or from one press to the next when the profile
+    says the button isn't held. The app asks for the mic the first time.
+  - The sound goes as it's said, in numbered parts of 16 kHz mono PCM, the last marked as the end.
+    A part the server refuses ends the turn, and the app says why in the server's words.
+  - The reply comes back as `play` on the channel.
 - **Says in words** every refusal a server gives, and every address it stops a page going to.
   - A sub-resource from another server is blocked by a WebKit content rule, which can't report it,
     so it isn't recorded. The server's own, over https or wss, and `about:`, `blob:` and `data:`
@@ -72,8 +78,8 @@ needed to change it.
   - If WebKit can't compile those rules, no page opens, and the app says why.
 
 **Not yet:**
-- the channel's other commands and its `state` event, the talk path and the mic, and photos asked
-  for;
+- the channel's other commands and its `state` event, the mic's modes for the pages, and photos
+  asked for;
 - looking for a paired server by Bonjour again when its address changes;
 - removing a forgotten pairing's web data store at once while another pairing's page loads. WebKit
   may keep the store until the next start, which removes it, and the app says so meanwhile.

@@ -87,6 +87,13 @@ struct Profile: Decodable, Equatable {
             if case let .page(path, _, _) = kind { return path }
             return nil
         }
+
+        /// A talk button's turn lasts while it's held; otherwise one press starts it and the next
+        /// ends it.
+        var holds: Bool {
+            if case let .talk(_, hold) = kind { return hold }
+            return false
+        }
     }
 
     struct Features: Decodable, Equatable {
@@ -235,6 +242,12 @@ struct Profile: Decodable, Equatable {
 
     var pages: [Button] {
         buttons.filter { $0.path != nil }
+    }
+
+    /// The talk buttons, when the profile has somewhere to send the voice.
+    var talks: [Button] {
+        guard features.talk != nil else { return [] }
+        return buttons.filter { if case .talk = $0.kind { return true }; return false }
     }
 
     /// The page the app opens on: the one marked `start`, else the first.
