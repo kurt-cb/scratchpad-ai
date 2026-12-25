@@ -85,6 +85,26 @@ final class ChannelTests: XCTestCase {
         XCTAssertEqual(events[3]["ok"] as? Bool, true)
         XCTAssertNil(events[3]["data"])
     }
+
+    @MainActor
+    func testFarewellStopsAndSaysBye() async {
+        let server = FakeServer(polls: [])
+        let channel = Channel(transport: server, doers: [:], unpaired: { _ in })
+        await channel.farewell()
+        XCTAssertFalse(channel.running)
+        XCTAssertEqual(server.posted.last?.map { $0["event"] as? String }, ["bye"])
+    }
+
+    @MainActor
+    func testAServerThatNoLongerKnowsTheDeviceIsNotToldBye() async {
+        let server = FakeServer(polls: [])
+        let channel = Channel(transport: server, doers: [:], hello: { _ in ["event": "hello"] },
+                              unpaired: { _ in }, sleep: { _ in })
+        await channel.run()
+        await channel.farewell()
+        XCTAssertTrue(channel.refused)
+        XCTAssertEqual(server.posted.flatMap { $0 }.map { $0["event"] as? String }, ["hello"])
+    }
 }
 
 /// A server's channel, answering each poll in turn; once they're used, every poll is a 401.
