@@ -28,6 +28,12 @@ struct VoiceLine {
         return nil
     }
 
+    /// Whether a line plays in the session's category as it is: the mic's, while a talk turn runs,
+    /// which plays as well as it records, so a line never stops the mic.
+    static func keeps(_ category: AVAudioSession.Category) -> Bool {
+        category == .playAndRecord
+    }
+
     static func data(_ result: String, why: String? = nil) -> [String: Any] {
         var d: [String: Any] = ["result": result]
         if let why { d["why"] = why }
@@ -91,7 +97,9 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
         }
         if let why = turn.stopped { return .done(VoiceLine.data("failed", why: why)) }
         do {
-            try session.setCategory(.playback, mode: .spokenAudio, options: line.alarm ? [] : [.duckOthers])
+            if !VoiceLine.keeps(session.category) {
+                try session.setCategory(.playback, mode: .spokenAudio, options: line.alarm ? [] : [.duckOthers])
+            }
             try session.setActive(true)
             let p = try AVAudioPlayer(data: sound)
             p.delegate = self

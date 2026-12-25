@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import Viewer
 
@@ -129,6 +130,12 @@ final class VoiceTests: XCTestCase {
         XCTAssertEqual(second.stopped, "It was stopped.")
         XCTAssertEqual(first.stopped, "It was stopped.")
         XCTAssertTrue(voice.waiting.isEmpty)
+    }
+
+    func testALineKeepsTheMicsSessionAndTakesThePlaybackOneOtherwise() {
+        XCTAssertTrue(VoiceLine.keeps(.playAndRecord), "a line during a talk turn doesn't stop the mic")
+        XCTAssertFalse(VoiceLine.keeps(.playback))
+        XCTAssertFalse(VoiceLine.keeps(.ambient))
     }
 
     @MainActor

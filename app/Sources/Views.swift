@@ -248,6 +248,8 @@ struct Scanner: UIViewControllerRepresentable {
 struct ServerView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var host: PageHost
+    /// The talk button under the finger now: one press is one turn, however the finger moves.
+    @State private var pressing: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -289,8 +291,15 @@ struct ServerView: View {
             label
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { _ in model.talkPressed(button) }
-                    .onEnded { _ in model.talkReleased() })
+                    .onChanged { _ in
+                        guard pressing != button.id else { return }
+                        pressing = button.id
+                        model.talkPressed(button)
+                    }
+                    .onEnded { _ in
+                        pressing = nil
+                        model.talkReleased()
+                    })
                 .accessibilityAddTraits(.isButton)
                 .accessibilityIdentifier("talk-\(button.id)")
                 .accessibilityValue(held ? "Talking" : "")
