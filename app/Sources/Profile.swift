@@ -53,10 +53,34 @@ struct Profile: Decodable, Equatable {
             let unit: String?
 
             /// A value as the person reads it, with its unit; empty until the value is read.
+            /// It has as many decimals as the steps have, or more when the value itself needs them.
             func said(_ value: Double?) -> String {
-                guard let value else { return "" }
-                let text = value.rounded() == value && abs(value) < 1e15 ? String(Int(value)) : String(value)
+                guard let value, value.isFinite else { return "" }
+                let places = Swift.max(decimals, Self.fewestDecimals(value))
+                let text = String(format: "%.\(places)f", value == 0 ? 0 : value)
                 return unit.map { "\(text) \($0)" } ?? text
+            }
+
+            /// The value on the steps nearest to `value`: min and a whole number of steps, no more
+            /// than max, with the steps' own decimals, so adding a step of 0.1 to 0.2 gives 0.3.
+            func snapped(_ value: Double) -> Double {
+                guard value.isFinite else { return min }
+                let most = ((max - min) / step + 1e-9).rounded(.down)
+                let count = Swift.min(Swift.max(((value - min) / step).rounded(), 0), most)
+                let scale = pow(10, Double(decimals))
+                return ((min + count * step) * scale).rounded() / scale + 0
+            }
+
+            /// The decimals a value on the steps can have: the step's, or min's if it has more.
+            var decimals: Int { Swift.max(Self.fewestDecimals(step), Self.fewestDecimals(min)) }
+
+            /// The fewest decimals, up to 6, that write `value` without losing it.
+            static func fewestDecimals(_ value: Double) -> Int {
+                for places in 0..<6 {
+                    let scaled = value * pow(10, Double(places))
+                    if abs(scaled - scaled.rounded()) <= 1e-9 * Swift.max(1, abs(scaled)) { return places }
+                }
+                return 6
             }
         }
 

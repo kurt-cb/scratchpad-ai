@@ -113,6 +113,21 @@ final class ProfileTests: XCTestCase {
         XCTAssertEqual(Profile.Setting.Steps(min: 0, max: 1, step: 0.5, unit: nil).said(0.5), "0.5")
     }
 
+    func testANumberInTenthsStaysOnItsSteps() {
+        let margin = Profile.Setting.Steps(min: 0, max: 2, step: 0.1, unit: "m")
+        XCTAssertNotEqual(0.2 + 0.1, 0.3, "a stepper's sum leaves the steps")
+        XCTAssertEqual(margin.snapped(0.2 + 0.1), 0.3)
+        XCTAssertEqual(margin.said(0.2 + 0.1), "0.3 m")
+        XCTAssertEqual(margin.said(1), "1.0 m", "said with the step's decimals")
+        XCTAssertEqual(margin.snapped(0.34), 0.3)
+        XCTAssertEqual(margin.snapped(2.04), 2, "never past max")
+        XCTAssertEqual(margin.snapped(-1), 0, "never below min")
+        XCTAssertEqual(margin.said(0.25), "0.25 m", "a value off the steps is said as it is")
+        let offset = Profile.Setting.Steps(min: 0.05, max: 1, step: 0.1, unit: nil)
+        XCTAssertEqual(offset.snapped(0.05 + 0.1 + 0.1), 0.25)
+        XCTAssertEqual(offset.snapped(1), 0.95, "the last step at or under max")
+    }
+
     func testASectionsPathMustBeTheServers() throws {
         let away = #"{"viewer": 1, "name": "X", "buttons": [{"id": "a", "kind": "page", "label": "A", "icon": "home", "path": "/a"}], "about": {"path": "//elsewhere.example/about"}}"#
         XCTAssertFalse(try Profile.decode(Data(away.utf8)).problems().isEmpty)

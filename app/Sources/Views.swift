@@ -608,7 +608,7 @@ struct ServerSettingsSection: View {
         case let .number(steps):
             Stepper(value: Binding(
                 get: { settings.values[item.id]?.number ?? steps.min },
-                set: { value in Task { await settings.set(item.id, to: .number(value)) } }),
+                set: { value in Task { await settings.set(item.id, to: .number(steps.snapped(value))) } }),
                 in: steps.min...steps.max, step: steps.step) {
                 LabeledContent(item.label, value: steps.said(settings.values[item.id]?.number))
             }
