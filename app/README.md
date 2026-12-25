@@ -66,6 +66,9 @@ needed to change it.
   - Lines play in the playback category, which sounds with the iPad's silent mode on. An alarm
     interrupts other apps' sound, and an ordinary line lowers it. A line another sound interrupts,
     such as a call, ends `failed`, and the next line has its turn.
+  - Once no line waits and no mic runs, the app gives the iPad's sound back, and other apps' sound
+    comes back as it was. A line during a talk turn plays in the mic's category, and once the mic
+    has closed, lines take the playback category again.
   - The speaker switch is on the bar and in Settings, kept per pairing, and only the person
     changes it.
   - Closing or forgetting the pairing says `bye`. A server that no longer knows the device closes

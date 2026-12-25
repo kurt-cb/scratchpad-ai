@@ -158,9 +158,35 @@ final class VoiceTests: XCTestCase {
     }
 
     func testALineKeepsTheMicsSessionAndTakesThePlaybackOneOtherwise() {
-        XCTAssertTrue(VoiceLine.keeps(.playAndRecord), "a line during a talk turn doesn't stop the mic")
-        XCTAssertFalse(VoiceLine.keeps(.playback))
-        XCTAssertFalse(VoiceLine.keeps(.ambient))
+        XCTAssertTrue(VoiceLine.keeps(.playAndRecord, micRunning: true), "a line during a talk turn doesn't stop the mic")
+        XCTAssertFalse(VoiceLine.keeps(.playAndRecord, micRunning: false), "after a talk turn, a line takes the playback one again")
+        XCTAssertFalse(VoiceLine.keeps(.playback, micRunning: false))
+        XCTAssertFalse(VoiceLine.keeps(.ambient, micRunning: true))
+    }
+
+    @MainActor
+    func testTheSoundIsGivenBackOnlyWhenNoLineWaitsAndNoMicRuns() async {
+        let given = Played()
+        var micRunning = false
+        let voice = VoicePlayer(fetch: { _ in Data() }, speakerOn: { true }, micRunning: { micRunning },
+                                giveBack: { given.lines.append("given back") })
+        let first = VoicePlayer.Turn(alarm: false), second = VoicePlayer.Turn(alarm: false)
+        _ = await voice.take(first)
+        let waited = Task { await voice.take(second) }
+        for _ in 0..<1000 where voice.waiting.isEmpty { await Task.yield() }
+        voice.pass(first)
+        _ = await waited.value
+        XCTAssertEqual(given.lines, [], "a line still waited")
+        micRunning = true
+        voice.pass(second)
+        XCTAssertEqual(given.lines, [], "the mic still ran")
+        let third = VoicePlayer.Turn(alarm: true)
+        _ = await voice.take(third)
+        micRunning = false
+        voice.pass(third)
+        XCTAssertEqual(given.lines, ["given back"])
+        voice.pass(third)
+        XCTAssertEqual(given.lines, ["given back"], "a turn already over gives nothing back again")
     }
 
     @MainActor

@@ -29,9 +29,10 @@ struct VoiceLine {
     }
 
     /// Whether a line plays in the session's category as it is: the mic's, while a talk turn runs,
-    /// which plays as well as it records, so a line never stops the mic.
-    static func keeps(_ category: AVAudioSession.Category) -> Bool {
-        category == .playAndRecord
+    /// which plays as well as it records, so a line never stops the mic. Once the mic has closed, a
+    /// line takes the playback category again, so an alarm interrupts other apps' sound.
+    static func keeps(_ category: AVAudioSession.Category, micRunning: Bool) -> Bool {
+        micRunning && category == .playAndRecord
     }
 
     static func data(_ result: String, why: String? = nil) -> [String: Any] {
@@ -41,9 +42,19 @@ struct VoiceLine {
     }
 }
 
+/// The app's hold on the iPad's sound.
+enum SoundSession {
+    /// Gives the iPad's sound back once no line plays and no mic runs: other apps' sound, lowered or
+    /// stopped for a line or the mic, comes back.
+    static func giveBack() {
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+}
+
 /// Plays one line at a time, in the order they come. An alarm ends an ordinary line playing and
 /// goes before the ordinary lines waiting; `stop_audio` ends the line playing and those waiting.
-/// A line ended so is answered `failed`, saying why.
+/// A line ended so is answered `failed`, saying why. When the last line's turn is over and no mic
+/// runs, the iPad's sound is given back.
 @MainActor
 final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
     typealias Fetch = (String) async throws -> Data
@@ -61,6 +72,8 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
 
     private let fetch: Fetch
     private let speakerOn: () -> Bool
+    private let micRunning: () -> Bool
+    private let giveBack: () -> Void
     private var player: AVAudioPlayer?
     private var finished: CheckedContinuation<[String: Any], Never>?
     /// The line whose turn it is, and those waiting, alarms first.
@@ -68,10 +81,15 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
     private(set) var waiting: [Turn] = []
 
     /// `notifications` is where the iPad says another sound took its speaker: the default centre.
+    /// `giveBack` gives the iPad's sound back: `SoundSession.giveBack`.
     init(fetch: @escaping Fetch, speakerOn: @escaping () -> Bool,
+         micRunning: @escaping () -> Bool = { false },
+         giveBack: @escaping () -> Void = SoundSession.giveBack,
          notifications: NotificationCenter = .default) {
         self.fetch = fetch
         self.speakerOn = speakerOn
+        self.micRunning = micRunning
+        self.giveBack = giveBack
         super.init()
         notifications.addObserver(self, selector: #selector(interruption(_:)),
                                   name: AVAudioSession.interruptionNotification, object: nil)
@@ -105,7 +123,7 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
         }
         if let why = turn.stopped { return .done(VoiceLine.data("failed", why: why)) }
         do {
-            if !VoiceLine.keeps(session.category) {
+            if !VoiceLine.keeps(session.category, micRunning: micRunning()) {
                 try session.setCategory(.playback, mode: .spokenAudio, options: line.alarm ? [] : [.duckOthers])
             }
             try session.setActive(true)
@@ -168,11 +186,15 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
         Task { @MainActor in self.interrupted() }
     }
 
-    /// A line's turn is over: the next line waiting has its turn.
+    /// A line's turn is over: the next line waiting has its turn. With none waiting and no mic
+    /// running, the iPad's sound is given back.
     func pass(_ turn: Turn) {
         guard current === turn else { return }
         current = nil
-        guard !waiting.isEmpty else { return }
+        guard !waiting.isEmpty else {
+            if !micRunning() { giveBack() }
+            return
+        }
         let next = waiting.removeFirst()
         current = next
         next.go?.resume(returning: true)

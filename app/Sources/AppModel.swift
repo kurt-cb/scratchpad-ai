@@ -186,7 +186,8 @@ final class AppModel: ObservableObject {
             let (status, data) = try await client.request(pairing.address, pin: pairing.pin, path: sound, token: token)
             guard status == 200 else { throw ViewerError.refusal(data, status: status) }
             return data
-        }, speakerOn: { [weak self] in self?.speakerOn(pairing.id) ?? true })
+        }, speakerOn: { [weak self] in self?.speakerOn(pairing.id) ?? true },
+           micRunning: { [weak self] in self?.mic.running ?? false })
         let transport = PinnedChannelTransport(pairing: pairing, token: token, path: path,
                                                waitS: profile.features.channel?.waitS ?? 25)
         let channel = Channel(transport: transport, doers: voice.doers, state: { [weak self] in self?.shownState() },
@@ -236,7 +237,7 @@ final class AppModel: ObservableObject {
     /// is said in its words.
     func talkReleased() {
         guard let sender = talking else { return }
-        mic.close()
+        closeMic()
         talking = nil
         talkingTo = nil
         Task { [weak self] in
@@ -246,8 +247,14 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func talkStopped(_ why: ViewerError) {
+    /// The mic closes, and with no line playing, the iPad's sound is given back.
+    private func closeMic() {
         mic.close()
+        if voice?.current == nil { SoundSession.giveBack() }
+    }
+
+    private func talkStopped(_ why: ViewerError) {
+        closeMic()
         talking = nil
         talkingTo = nil
         openHost?.words = why
@@ -270,7 +277,7 @@ final class AppModel: ObservableObject {
     private func closeOpen() {
         stateLater?.cancel()
         stateLater = nil
-        mic.close()
+        closeMic()
         talking = nil
         talkingTo = nil
         if let channel { Task { await channel.farewell() } }
