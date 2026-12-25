@@ -1,0 +1,196 @@
+import Foundation
+import UIKit
+
+/// The agent channel, version 1: a long poll over https through the pinned key, with the token as
+/// Bearer. The app does the commands in seq order, answers each with exactly one result, and posts
+/// its events oldest first. A 401 stops the channel; no answer, or a 5xx, is asked again after 1, 2,
+/// 4… seconds, up to 30.
+///
+/// References: docs/DESIGN.md, section 3
+struct ChannelCommand {
+    let seq: Int
+    let id: String
+    let cmd: String
+    let args: [String: Any]
+}
+
+/// What a command came to: its result's data, or why not, in words.
+enum ChannelOutcome {
+    case done([String: Any]?)
+    case refused(String, fix: String?)
+}
+
+/// Where the channel stands: the last seq taken, in the server's numbering (its epoch).
+struct ChannelLedger {
+    private(set) var after: Int?
+    private(set) var epoch: String?
+
+    /// The poll's query: none on a run's first poll, so the server gives every command it holds.
+    var query: String {
+        guard let after, let epoch,
+              let e = epoch.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+")))
+        else { return "" }
+        return "?after=\(after)&epoch=\(e)"
+    }
+
+    /// The commands of a poll's answer not yet taken, in seq order, and whether the server started
+    /// its numbering again, so the app says hello again. An answer that isn't the contract's is nil.
+    mutating func take(_ answer: [String: Any]) -> (commands: [ChannelCommand], restarted: Bool)? {
+        guard let epoch = answer["epoch"] as? String, let seq = answer["seq"] as? Int,
+              let listed = answer["commands"] as? [Any] else { return nil }
+        let restarted = self.epoch != nil && epoch != self.epoch
+        let since = self.epoch == epoch ? after : nil
+        var commands: [ChannelCommand] = []
+        for item in listed {
+            guard let c = item as? [String: Any], let s = c["seq"] as? Int, let id = c["id"] as? String,
+                  let cmd = c["cmd"] as? String else { return nil }
+            if let since, s <= since { continue }
+            commands.append(ChannelCommand(seq: s, id: id, cmd: cmd, args: (c["args"] as? [String: Any]) ?? [:]))
+        }
+        commands.sort { $0.seq < $1.seq }
+        self.epoch = epoch
+        after = max(since ?? 0, seq, commands.last?.seq ?? 0)
+        return (commands, restarted)
+    }
+
+    /// How long to wait before asking again, after this many failures in a row.
+    static func retry(after failures: Int) -> TimeInterval {
+        min(30, pow(2, Double(max(0, failures - 1))))
+    }
+}
+
+/// How the channel reaches its server: a poll, and a post of events.
+protocol ChannelTransport {
+    func poll(_ query: String) async throws -> [String: Any]
+    func post(_ events: [[String: Any]]) async throws
+}
+
+/// The channel through the pinned key, as the profile's `channel` names it.
+struct PinnedChannelTransport: ChannelTransport {
+    let pairing: Pairing
+    let token: String
+    let path: String
+    let waitS: Int
+
+    func poll(_ query: String) async throws -> [String: Any] {
+        var client = PairingClient()
+        client.timeout = TimeInterval(waitS + 15)
+        let (status, data) = try await client.request(pairing.address, pin: pairing.pin, path: path + query, token: token)
+        guard status == 200 else { throw ViewerError.refusal(data, status: status) }
+        guard let doc = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw ViewerError.words("The server's channel answer isn't the contract's.", fix: nil)
+        }
+        return doc
+    }
+
+    func post(_ events: [[String: Any]]) async throws {
+        let (status, data) = try await PairingClient().request(pairing.address, pin: pairing.pin, method: "POST",
+                                                               path: path, token: token, json: ["events": events])
+        guard (200..<300).contains(status) else { throw ViewerError.refusal(data, status: status) }
+    }
+}
+
+/// One run of the channel: hello, then poll, do each command and post its result, until stopped or
+/// the server no longer knows this device.
+@MainActor
+final class Channel {
+    /// What a command does, by its name. A command named nowhere here is answered that the app
+    /// doesn't do it.
+    typealias Doer = @MainActor (ChannelCommand) async -> ChannelOutcome
+
+    private let transport: ChannelTransport
+    private let doers: [String: Doer]
+    private let hello: @MainActor ([String]) -> [String: Any]
+    private let unpaired: @MainActor (ViewerError) -> Void
+    private let sleep: (TimeInterval) async -> Void
+    private var ledger = ChannelLedger()
+    private var task: Task<Void, Never>?
+    private(set) var failures = 0
+
+    init(transport: ChannelTransport, doers: [String: Doer],
+         hello: (@MainActor ([String]) -> [String: Any])? = nil,
+         unpaired: @escaping @MainActor (ViewerError) -> Void,
+         sleep: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }) {
+        self.transport = transport
+        self.doers = doers
+        self.hello = hello ?? { Channel.hello($0) }
+        self.unpaired = unpaired
+        self.sleep = sleep
+    }
+
+    /// The commands this app does here, in the order the hello lists them.
+    var does: [String] { doers.keys.sorted() }
+
+    var running: Bool { task != nil }
+
+    func start() {
+        guard task == nil else { return }
+        task = Task { [weak self] in await self?.run() }
+    }
+
+    func stop() {
+        task?.cancel()
+        task = nil
+    }
+
+    /// Runs until cancelled, or until a 401, which it reports once.
+    func run() async {
+        var greeted = false
+        while !Task.isCancelled {
+            do {
+                if !greeted {
+                    try await transport.post([hello(does)])
+                    greeted = true
+                }
+                let answer = try await transport.poll(ledger.query)
+                guard let taken = ledger.take(answer) else {
+                    throw ViewerError.words("The server's channel answer isn't the contract's.", fix: nil)
+                }
+                failures = 0
+                if taken.restarted { try await transport.post([hello(does)]) }
+                for command in taken.commands {
+                    if Task.isCancelled { return }
+                    try await transport.post([await result(of: command)])
+                }
+            } catch let e as ViewerError where e.unpaired {
+                task = nil
+                unpaired(e)
+                return
+            } catch {
+                if Task.isCancelled { return }
+                failures += 1
+                await sleep(ChannelLedger.retry(after: failures))
+            }
+        }
+    }
+
+    /// The one result a command is answered with.
+    func result(of command: ChannelCommand) async -> [String: Any] {
+        var event: [String: Any] = ["event": "result", "id": command.id]
+        guard let doer = doers[command.cmd] else {
+            event["ok"] = false
+            event["error"] = "This app doesn't do \(command.cmd.prefix(32))."
+            return event
+        }
+        switch await doer(command) {
+        case let .done(data):
+            event["ok"] = true
+            if let data { event["data"] = data }
+        case let .refused(words, fix):
+            event["ok"] = false
+            event["error"] = words
+            if let fix { event["fix"] = fix }
+        }
+        return event
+    }
+
+    /// The hello event: the app, the device's model, what it does, the screen, and in front or not.
+    static func hello(_ does: [String]) -> [String: Any] {
+        let screen = UIScreen.main
+        return ["event": "hello", "app": PairingClient.app, "model": String(UIDevice.current.model.prefix(64)),
+                "does": does,
+                "screen": ["width": max(1, Int(screen.bounds.width)), "height": max(1, Int(screen.bounds.height)),
+                           "scale": Double(screen.scale)],
+                "foreground": UIApplication.shared.applicationState != .background]
+    }
+}

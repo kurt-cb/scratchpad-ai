@@ -1,0 +1,109 @@
+import XCTest
+@testable import Viewer
+
+/// The agent channel's bookkeeping and its run, against a transport that answers as a server would.
+///
+/// References: docs/DESIGN.md, section 3
+final class ChannelTests: XCTestCase {
+    private func answer(_ epoch: String, _ seq: Int, _ commands: [(Int, String)]) -> [String: Any] {
+        ["ok": true, "epoch": epoch, "seq": seq,
+         "commands": commands.map { ["seq": $0.0, "id": "c\($0.0)", "cmd": $0.1, "args": [:] as [String: Any]] }]
+    }
+
+    func testTheFirstPollAsksForEverythingAndTheNextAfterWhatWasTaken() throws {
+        var ledger = ChannelLedger()
+        XCTAssertEqual(ledger.query, "")
+        let first = try XCTUnwrap(ledger.take(answer("b7e1", 47, [(46, "note"), (45, "play"), (47, "close_view")])))
+        XCTAssertEqual(first.commands.map(\.seq), [45, 46, 47])
+        XCTAssertFalse(first.restarted)
+        XCTAssertEqual(ledger.query, "?after=47&epoch=b7e1")
+    }
+
+    func testAnAnswerGivenAgainGivesOnlyWhatWasNotTaken() throws {
+        var ledger = ChannelLedger()
+        _ = ledger.take(answer("b7e1", 45, [(44, "play"), (45, "play")]))
+        let again = try XCTUnwrap(ledger.take(answer("b7e1", 46, [(45, "play"), (46, "stop_audio")])))
+        XCTAssertEqual(again.commands.map(\.id), ["c46"])
+        XCTAssertEqual(ledger.after, 46)
+    }
+
+    func testAChangedEpochTakesEveryCommandAndSaysHelloAgain() throws {
+        var ledger = ChannelLedger()
+        _ = ledger.take(answer("b7e1", 45, [(45, "play")]))
+        let restarted = try XCTUnwrap(ledger.take(answer("c002", 2, [(1, "play"), (2, "play")])))
+        XCTAssertTrue(restarted.restarted)
+        XCTAssertEqual(restarted.commands.map(\.seq), [1, 2])
+        XCTAssertEqual(ledger.query, "?after=2&epoch=c002")
+    }
+
+    func testAnAnswerThatIsntTheContractsIsTakenAsNothing() {
+        var ledger = ChannelLedger()
+        XCTAssertNil(ledger.take(["ok": true, "seq": 3, "commands": []]))
+        XCTAssertNil(ledger.take(["ok": true, "epoch": "e", "seq": 3, "commands": [["seq": 1]]]))
+        XCTAssertEqual(ledger.query, "")
+    }
+
+    func testAFailureIsAskedAgainAfterOneTwoFourSecondsUpTo30() {
+        XCTAssertEqual((1...7).map { ChannelLedger.retry(after: $0) }, [1, 2, 4, 8, 16, 30, 30])
+    }
+
+    @MainActor
+    func testItSaysHelloDoesEachCommandOnceAndStopsAtA401() async throws {
+        let server = FakeServer(polls: [
+            .success(answer("e1", 2, [(1, "play"), (2, "show")])),
+            .failure(ViewerError.words("no answer", fix: nil)),
+            .success(answer("e1", 3, [(2, "show"), (3, "stop_audio")])),
+            .failure(ViewerError.refused(status: 401, words: "This device isn't paired.", fix: "Pair it again.")),
+        ])
+        var played: [String] = []
+        var unpaired: [ViewerError] = []
+        var slept: [TimeInterval] = []
+        let channel = Channel(
+            transport: server,
+            doers: ["play": { c in played.append(c.id); return .done(["result": "played"]) },
+                    "stop_audio": { _ in .done(nil) }],
+            hello: { does in ["event": "hello", "does": does] },
+            unpaired: { unpaired.append($0) },
+            sleep: { slept.append($0) })
+        XCTAssertEqual(channel.does, ["play", "stop_audio"])
+        await channel.run()
+
+        XCTAssertEqual(played, ["c1"])
+        XCTAssertEqual(slept, [1])
+        XCTAssertEqual(unpaired.map(\.words), ["This device isn't paired."])
+        XCTAssertEqual(server.queries, ["", "?after=2&epoch=e1", "?after=2&epoch=e1", "?after=3&epoch=e1"])
+        let events = server.posted.flatMap { $0 }
+        XCTAssertEqual(events.map { $0["event"] as? String }, ["hello", "result", "result", "result"])
+        XCTAssertEqual(events[0]["does"] as? [String], ["play", "stop_audio"])
+        XCTAssertEqual(events[1]["id"] as? String, "c1")
+        XCTAssertEqual(events[1]["ok"] as? Bool, true)
+        XCTAssertEqual((events[1]["data"] as? [String: Any])?["result"] as? String, "played")
+        XCTAssertEqual(events[2]["id"] as? String, "c2")
+        XCTAssertEqual(events[2]["ok"] as? Bool, false)
+        XCTAssertEqual(events[2]["error"] as? String, "This app doesn't do show.")
+        XCTAssertEqual(events[3]["id"] as? String, "c3")
+        XCTAssertEqual(events[3]["ok"] as? Bool, true)
+        XCTAssertNil(events[3]["data"])
+    }
+}
+
+/// A server's channel, answering each poll in turn; once they're used, every poll is a 401.
+private final class FakeServer: ChannelTransport {
+    private var polls: [Result<[String: Any], Error>]
+    private(set) var queries: [String] = []
+    private(set) var posted: [[[String: Any]]] = []
+
+    init(polls: [Result<[String: Any], Error>]) {
+        self.polls = polls
+    }
+
+    func poll(_ query: String) async throws -> [String: Any] {
+        queries.append(query)
+        guard !polls.isEmpty else { throw ViewerError.refused(status: 401, words: "gone", fix: nil) }
+        return try polls.removeFirst().get()
+    }
+
+    func post(_ events: [[String: Any]]) async throws {
+        posted.append(events)
+    }
+}
