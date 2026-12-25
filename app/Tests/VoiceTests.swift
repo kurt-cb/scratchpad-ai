@@ -118,6 +118,31 @@ final class VoiceTests: XCTestCase {
     }
 
     @MainActor
+    func testAnotherSoundTakingTheSpeakerEndsTheLineAndTheNextHasItsTurn() async {
+        let iPad = NotificationCenter()
+        let voice = VoicePlayer(fetch: { _ in Data() }, speakerOn: { true }, notifications: iPad)
+        let alarm = VoicePlayer.Turn(alarm: true), next = VoicePlayer.Turn(alarm: true)
+        _ = await voice.take(alarm)
+        let order = Played()
+        let waited = Task { if await voice.take(next) { order.lines.append("next"); voice.pass(next) } }
+        for _ in 0..<1000 where voice.waiting.isEmpty { await Task.yield() }
+        let ended = AVAudioSession.InterruptionType.ended.rawValue
+        iPad.post(name: AVAudioSession.interruptionNotification, object: nil,
+                  userInfo: [AVAudioSessionInterruptionTypeKey: ended])
+        for _ in 0..<100 { await Task.yield() }
+        XCTAssertNil(alarm.stopped, "an interruption's end stops nothing")
+        let began = AVAudioSession.InterruptionType.began.rawValue
+        iPad.post(name: AVAudioSession.interruptionNotification, object: nil,
+                  userInfo: [AVAudioSessionInterruptionTypeKey: began])
+        for _ in 0..<1000 where alarm.stopped == nil { await Task.yield() }
+        XCTAssertEqual(alarm.stopped, VoicePlayer.interruptedWhy)
+        XCTAssertNil(next.stopped, "a line waiting keeps its turn")
+        voice.pass(alarm)
+        await waited.value
+        XCTAssertEqual(order.lines, ["next"])
+    }
+
+    @MainActor
     func testStopAudioEndsTheLinePlayingAndEveryLineWaiting() async {
         let voice = VoicePlayer(fetch: { _ in Data() }, speakerOn: { true })
         let first = VoicePlayer.Turn(alarm: false), second = VoicePlayer.Turn(alarm: true)
