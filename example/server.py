@@ -7,7 +7,7 @@ It serves, over TLS with a key of its own:
   that user's context;
 - a profile with a revision, served with an ETag: the server reads its config and pages again when
   they change, without a restart, and tells each app whose channel is up;
-- its sections of the app's Settings and About: two settings it declares, whose values it keeps,
+- its sections of the app's Settings and About: three settings it declares, whose values it keeps,
   and its version and users;
 - pairing under /.well-known/viewer/, with the code the page shows;
 - a profile with three navigation buttons (Home, Pictures, About) and a talk button (Assistant);
@@ -96,6 +96,9 @@ SETTINGS = [
      "help": "A device paired as a user sees that user's name on Home."},
     {"id": "code-life", "label": "How long a code lasts", "kind": "choice",
      "choices": [{"value": m, "label": f"{m} minutes"} for m in CODE_LIVES]},
+    {"id": "code-tries", "label": "Wrong codes that end a code", "kind": "number",
+     "min": 1, "max": 10, "step": 1, "unit": "tries",
+     "help": "After this many wrong codes, the code shown is ended."},
 ]
 USER_NAME = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 ICON_TYPES = {".png": "image/png", ".svg": "image/svg+xml"}
@@ -224,10 +227,12 @@ class Devices:
 
 class Code:
     """The pairing code on the server's screen, its pairing page: good once, for its life (5 minutes
-    unless the server is given another), and ended by 5 wrong tries. It's kept in memory alone."""
+    unless the server is given another), and ended by its wrong tries (5 unless the settings say
+    otherwise). It's kept in memory alone."""
 
-    def __init__(self, life_s: float = CODE_LIFE_S):
+    def __init__(self, life_s: float = CODE_LIFE_S, max_wrong: int = MAX_WRONG):
         self.life_s = life_s
+        self.max_wrong = max_wrong
         self._lock = threading.Lock()
         self._code: str | None = None
         self._until = 0.0
@@ -279,7 +284,7 @@ class Code:
                 self._code = None
                 return None
             self._wrong += 1
-            left = MAX_WRONG - self._wrong
+            left = self.max_wrong - self._wrong
             if left <= 0:
                 self._code = None
             return max(0, left)
@@ -338,6 +343,7 @@ class ExampleServer:
         self.upstream = proxy.Upstream(self.proxied["to"]) if self.proxied else None
         self.epoch = secrets.token_hex(4)
         self.code_life_s = code_life_s
+        self.max_wrong = MAX_WRONG
         # The users a device can pair as, from the config; with none, one code pairs any device.
         if self.config_path is not None:
             users = load_config(self.config_path).get("users", [])
@@ -373,7 +379,8 @@ class ExampleServer:
         key_file, cert_file, self.pin = selfsigned.key_and_certificate(self.state_dir, self.name)
         self.devices = Devices(self.state_dir)
         self.settings = Settings(self.state_dir, {"home-context": True,
-                                                  "code-life": _nearest_life(self.code_life_s)})
+                                                  "code-life": _nearest_life(self.code_life_s),
+                                                  "code-tries": MAX_WRONG})
         self._apply_settings()
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -458,9 +465,9 @@ class ExampleServer:
                           "Open the server's pairing page for a new code, and type that.")
         most = max(left)
         if most == 0:
-            raise Refusal(410, f"That isn't the code the server shows. After {MAX_WRONG} wrong codes "
+            raise Refusal(410, f"That isn't the code the server shows. After {self.max_wrong} wrong codes "
                                f"the code ends, and it has.", "Open the server's pairing page for a new code.")
-        raise Refusal(403, f"That isn't the code the server shows. After {MAX_WRONG} wrong codes the "
+        raise Refusal(403, f"That isn't the code the server shows. After {self.max_wrong} wrong codes the "
                            f"code ends: {most} {'try' if most == 1 else 'tries'} left.",
                       "Type the 6-digit code the server shows beside its name.")
 
@@ -573,16 +580,20 @@ class ExampleServer:
         return told
 
     def _apply_settings(self) -> None:
-        """What the settings change: the life of each code made from now on."""
+        """What the settings change: the life of each code made from now on, and the wrong codes that
+        end one."""
         self.code_life_s = int(self.settings.values()["code-life"]) * 60
+        self.max_wrong = int(self.settings.values()["code-tries"])
         for code in self.codes.values():
             code.life_s = self.code_life_s
+            code.max_wrong = self.max_wrong
 
     def _set_users(self, users: list[str]) -> None:
         """The users a device can pair as now. A user kept keeps their code."""
         with self._lock:
             self.users = users
-            self.codes = {user: self.codes.get(user) or Code(self.code_life_s) for user in (users or [None])}
+            self.codes = {user: self.codes.get(user) or Code(self.code_life_s, self.max_wrong)
+                          for user in (users or [None])}
 
     def _tell(self, device_id: str, cmd: str) -> bool:
         """Give a device a command without waiting, when its channel is up and its app does it."""
@@ -1211,6 +1222,12 @@ def _refused(setting: dict, value: object) -> str | None:
     """Why a value can't be the setting's, in words; None when it can."""
     if setting["kind"] == "toggle":
         return None if isinstance(value, bool) else f"\"{setting['label']}\" is on or off: true or false."
+    if setting["kind"] == "number":
+        low, high, step = setting["min"], setting["max"], setting["step"]
+        if (isinstance(value, (int, float)) and not isinstance(value, bool) and low <= value <= high
+                and abs((value - low) / step - round((value - low) / step)) < 1e-9):
+            return None
+        return f"\"{setting['label']}\" is a number from {low:g} to {high:g}, in steps of {step:g}."
     if isinstance(value, str) and value in {c["value"] for c in setting["choices"]}:
         return None
     return f"\"{setting['label']}\" is one of: " + ", ".join(c["label"] for c in setting["choices"]) + "."

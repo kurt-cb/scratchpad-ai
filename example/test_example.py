@@ -893,14 +893,15 @@ class SettingsAndAboutTest(unittest.TestCase):
     def test_the_profile_declares_its_settings_and_about(self):
         settings = self.app.profile["settings"]
         self.assertEqual(settings["values"], server.SETTINGS_PATH)
-        self.assertEqual([s["id"] for s in settings["items"]], ["home-context", "code-life"])
+        self.assertEqual([s["id"] for s in settings["items"]], ["home-context", "code-life", "code-tries"])
         self.assertNotIn("path", settings)
         about = self.app.profile["about"]["items"]
         self.assertIn({"label": "Version", "value": server.VERSION}, about)
         self.assertIn({"label": "Users", "value": "user1, user2"}, about)
 
     def test_the_values_are_read_and_set_and_kept(self):
-        self.assertEqual(self.values().json(), {"ok": True, "values": {"home-context": True, "code-life": "5"}})
+        self.assertEqual(self.values().json(), {"ok": True, "values": {"home-context": True, "code-life": "5",
+                                                                     "code-tries": 5}})
         answer = self.change({"id": "code-life", "value": "15"})
         self.assertEqual(answer.status, 200)
         self.assertEqual(answer.json()["values"]["code-life"], "15")
@@ -915,6 +916,17 @@ class SettingsAndAboutTest(unittest.TestCase):
         finally:
             again.stop()
             self.server = server.ExampleServer(HOST, HOST, 0, self.state, wait_s=2).start()
+
+    def test_a_number_setting_is_set_and_ends_a_code_at_its_count(self):
+        answer = self.change({"id": "code-tries", "value": 2})
+        self.assertEqual(answer.status, 200)
+        self.assertEqual(answer.json()["values"]["code-tries"], 2)
+        self.server.new_code("user2")
+        stranger = client.App(HOST, self.server.port)
+        first = stranger.pair("000000")
+        self.assertEqual(first.status, 403)
+        self.assertIn("After 2 wrong codes the code ends: 1 try left.", first.json()["error"])
+        self.assertEqual(stranger.pair("000000").status, 410, "the second wrong code ends it")
 
     def test_home_shows_whose_it_is_only_while_the_setting_is_on(self):
         cookie = {"Cookie": f"{server.DEVICE_COOKIE}={self.app.token}"}
@@ -946,13 +958,19 @@ class SettingsAndAboutTest(unittest.TestCase):
                            ({"id": "code-life", "value": 15}, "is one of: 5 minutes, 15 minutes"),
                            ({"id": "home-context", "value": "yes"}, "is on or off"),
                            ({"id": "home-context", "value": [True]}, "is on or off"),
+                           ({"id": "code-tries", "value": 0}, "is a number from 1 to 10, in steps of 1"),
+                           ({"id": "code-tries", "value": 11}, "is a number from 1 to 10, in steps of 1"),
+                           ({"id": "code-tries", "value": 2.5}, "is a number from 1 to 10, in steps of 1"),
+                           ({"id": "code-tries", "value": "3"}, "is a number from 1 to 10, in steps of 1"),
+                           ({"id": "code-tries", "value": True}, "is a number from 1 to 10, in steps of 1"),
                            ({"id": "volume", "value": True}, "There's no setting volume"),
                            ({"id": ["code-life"], "value": "15"}, "There's no setting"),
                            ({"id": "code-life"}, "Send one setting")):
             answer = self.change(doc)
             self.assertEqual(answer.status, 400, doc)
             self.assertIn(words, answer.json()["error"], doc)
-        self.assertEqual(self.values().json()["values"], {"home-context": True, "code-life": "5"})
+        self.assertEqual(self.values().json()["values"], {"home-context": True, "code-life": "5",
+                                                          "code-tries": 5})
 
     def test_the_values_need_the_devices_token(self):
         stranger = client.request(HOST, self.server.port, self.server.pin, "GET", server.SETTINGS_PATH)

@@ -2,6 +2,7 @@
   "ok": true,
   "values": {
     "home-context": true,
-    "code-life": "5"
+    "code-life": "5",
+    "code-tries": 5
   }
 }
