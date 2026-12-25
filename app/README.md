@@ -57,7 +57,8 @@ needed to change it.
     answers each command once, when it's done: `play` and `stop_audio`, and any other in words. It
     keeps asking while a line plays, and a result a post didn't take goes with the next.
   - Lines play one at a time, in the order they come. An alarm ends an ordinary line and goes
-    before those waiting. `stop_audio` ends the line playing and those waiting.
+    before every ordinary line waiting, after the alarms already waiting. An alarm playing isn't
+    ended for another. `stop_audio` ends the line playing and those waiting.
   - A line is fetched through the key and played as it is. The server says whether it's an alarm
     and whether the speaker switch may silence it. A line that doesn't sound is answered `muted`
     or `failed`, with why.

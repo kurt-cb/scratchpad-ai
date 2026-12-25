@@ -78,6 +78,45 @@ final class VoiceTests: XCTestCase {
     }
 
     @MainActor
+    func testASecondAlarmGoesBeforeTheOrdinaryLinesWaitingAndLetsTheFirstPlayOn() async {
+        let voice = VoicePlayer(fetch: { _ in Data() }, speakerOn: { true })
+        let first = VoicePlayer.Turn(alarm: true), ordinary = VoicePlayer.Turn(alarm: false)
+        let second = VoicePlayer.Turn(alarm: true)
+        let firstGoes = await voice.take(first)
+        XCTAssertTrue(firstGoes)
+        let order = Played()
+        let a = Task { if await voice.take(ordinary) { order.lines.append("ordinary"); voice.pass(ordinary) } }
+        for _ in 0..<1000 where voice.waiting.isEmpty { await Task.yield() }
+        let b = Task { if await voice.take(second) { order.lines.append("second"); voice.pass(second) } }
+        for _ in 0..<1000 where voice.waiting.count < 2 { await Task.yield() }
+        XCTAssertTrue(voice.waiting.first === second, "the second alarm waits before the ordinary line")
+        XCTAssertNil(first.stopped, "an alarm playing isn't ended for another")
+        voice.pass(first)
+        await a.value
+        await b.value
+        XCTAssertEqual(order.lines, ["second", "ordinary"])
+        XCTAssertNil(voice.current)
+    }
+
+    @MainActor
+    func testAlarmsWaitingKeepTheOrderTheyCameIn() async {
+        let voice = VoicePlayer(fetch: { _ in Data() }, speakerOn: { true })
+        let line = VoicePlayer.Turn(alarm: false)
+        let one = VoicePlayer.Turn(alarm: true), two = VoicePlayer.Turn(alarm: true)
+        _ = await voice.take(line)
+        let order = Played()
+        let a = Task { if await voice.take(one) { order.lines.append("one"); voice.pass(one) } }
+        for _ in 0..<1000 where voice.waiting.isEmpty { await Task.yield() }
+        let b = Task { if await voice.take(two) { order.lines.append("two"); voice.pass(two) } }
+        for _ in 0..<1000 where voice.waiting.count < 2 { await Task.yield() }
+        XCTAssertEqual(line.stopped, "It was stopped for an alarm.")
+        voice.pass(line)
+        await a.value
+        await b.value
+        XCTAssertEqual(order.lines, ["one", "two"])
+    }
+
+    @MainActor
     func testStopAudioEndsTheLinePlayingAndEveryLineWaiting() async {
         let voice = VoicePlayer(fetch: { _ in Data() }, speakerOn: { true })
         let first = VoicePlayer.Turn(alarm: false), second = VoicePlayer.Turn(alarm: true)
