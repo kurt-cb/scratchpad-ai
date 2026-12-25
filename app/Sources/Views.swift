@@ -35,6 +35,7 @@ struct RootView: View {
         .onChange(of: phase) { _, now in
             if now == .background {
                 wasAway = true
+                model.wentAway()
             } else if now == .active, wasAway {
                 wasAway = false
                 model.cameForward()
