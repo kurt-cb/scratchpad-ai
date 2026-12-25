@@ -58,9 +58,49 @@ final class VoiceTests: XCTestCase {
     }
 
     @MainActor
+    func testLinesTakeTurnsInOrderAndAnAlarmEndsAnOrdinaryLineAndGoesFirst() async {
+        let voice = VoicePlayer(fetch: { _ in Data() }, speakerOn: { true })
+        let first = VoicePlayer.Turn(alarm: false), second = VoicePlayer.Turn(alarm: false)
+        let alarm = VoicePlayer.Turn(alarm: true)
+        let firstGoes = await voice.take(first)
+        XCTAssertTrue(firstGoes)
+        let order = Played()
+        let a = Task { if await voice.take(second) { order.lines.append("second"); voice.pass(second) } }
+        let b = Task { if await voice.take(alarm) { order.lines.append("alarm"); voice.pass(alarm) } }
+        for _ in 0..<1000 where voice.waiting.count < 2 { await Task.yield() }
+        XCTAssertTrue(voice.waiting.first === alarm, "the alarm waits before the ordinary line")
+        XCTAssertEqual(first.stopped, "It was stopped for an alarm.")
+        voice.pass(first)
+        await a.value
+        await b.value
+        XCTAssertEqual(order.lines, ["alarm", "second"])
+        XCTAssertNil(voice.current)
+    }
+
+    @MainActor
+    func testStopAudioEndsTheLinePlayingAndEveryLineWaiting() async {
+        let voice = VoicePlayer(fetch: { _ in Data() }, speakerOn: { true })
+        let first = VoicePlayer.Turn(alarm: false), second = VoicePlayer.Turn(alarm: true)
+        _ = await voice.take(first)
+        let waited = Task { await voice.take(second) }
+        for _ in 0..<1000 where voice.waiting.isEmpty { await Task.yield() }
+        voice.stop()
+        let secondGoes = await waited.value
+        XCTAssertFalse(secondGoes)
+        XCTAssertEqual(second.stopped, "It was stopped.")
+        XCTAssertEqual(first.stopped, "It was stopped.")
+        XCTAssertTrue(voice.waiting.isEmpty)
+    }
+
+    @MainActor
     func testAPlayWithNoSoundIsRefusedInWords() async {
         let voice = VoicePlayer(fetch: { _ in Data() }, speakerOn: { true })
         guard case let .refused(words, _) = await voice.play(["text": "Hello."]) else { return XCTFail("taken") }
         XCTAssertEqual(words, "The line names no sound on this server.")
     }
+}
+
+/// The lines played, in order, kept by reference for the tasks that play them.
+private final class Played {
+    var lines: [String] = []
 }

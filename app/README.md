@@ -54,7 +54,10 @@ needed to change it.
   and the lines its profile declares or its own page.
 - **Plays the server's lines,** when its profile has `channel` and `voice`.
   - The open pairing's channel asks while the app is in front, says hello with what it does, and
-    answers each command once: `play` and `stop_audio`, and any other in words.
+    answers each command once, when it's done: `play` and `stop_audio`, and any other in words. It
+    keeps asking while a line plays, and a result a post didn't take goes with the next.
+  - Lines play one at a time, in the order they come. An alarm ends an ordinary line and goes
+    before those waiting. `stop_audio` ends the line playing and those waiting.
   - A line is fetched through the key and played as it is. The server says whether it's an alarm
     and whether the speaker switch may silence it. A line that doesn't sound is answered `muted`
     or `failed`, with why.

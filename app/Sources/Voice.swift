@@ -35,16 +35,31 @@ struct VoiceLine {
     }
 }
 
-/// Plays one line at a time. A new line, or `stop_audio`, ends the one playing, which is answered
-/// `failed`, saying it was stopped.
+/// Plays one line at a time, in the order they come. An alarm ends an ordinary line playing and
+/// goes before the ordinary lines waiting; `stop_audio` ends the line playing and those waiting.
+/// A line ended so is answered `failed`, saying why.
 @MainActor
 final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
     typealias Fetch = (String) async throws -> Data
+
+    /// One line's place: playing, fetching its sound, or waiting its turn.
+    final class Turn {
+        let alarm: Bool
+        var stopped: String?
+        var go: CheckedContinuation<Bool, Never>?
+
+        init(alarm: Bool) {
+            self.alarm = alarm
+        }
+    }
 
     private let fetch: Fetch
     private let speakerOn: () -> Bool
     private var player: AVAudioPlayer?
     private var finished: CheckedContinuation<[String: Any], Never>?
+    /// The line whose turn it is, and those waiting, alarms first.
+    private(set) var current: Turn?
+    private(set) var waiting: [Turn] = []
 
     init(fetch: @escaping Fetch, speakerOn: @escaping () -> Bool) {
         self.fetch = fetch
@@ -63,6 +78,9 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
         if let why = line.muted(speakerOn: speakerOn(), volume: session.outputVolume) {
             return .done(VoiceLine.data("muted", why: why))
         }
+        let turn = Turn(alarm: line.alarm)
+        guard await take(turn) else { return .done(VoiceLine.data("failed", why: turn.stopped ?? "It was stopped.")) }
+        defer { pass(turn) }
         let sound: Data
         do {
             sound = try await fetch(line.audio)
@@ -71,7 +89,7 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
         } catch {
             return .done(VoiceLine.data("failed", why: "The line's sound couldn't be fetched."))
         }
-        stop()
+        if let why = turn.stopped { return .done(VoiceLine.data("failed", why: why)) }
         do {
             try session.setCategory(.playback, mode: .spokenAudio, options: line.alarm ? [] : [.duckOthers])
             try session.setActive(true)
@@ -89,14 +107,56 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
         return .done(await withCheckedContinuation { finished = $0 })
     }
 
+    /// Ends the line playing and every line waiting.
     func stop() {
-        guard let p = player else { return }
-        p.stop()
-        player = nil
-        end(VoiceLine.data("failed", why: "It was stopped."))
+        let left = waiting
+        waiting = []
+        for turn in left {
+            turn.stopped = "It was stopped."
+            turn.go?.resume(returning: false)
+            turn.go = nil
+        }
+        if let now = current { end(now, why: "It was stopped.") }
     }
 
-    private func end(_ data: [String: Any]) {
+    /// Waits for a line's turn: true to play it, false when it was stopped while it waited.
+    func take(_ turn: Turn) async -> Bool {
+        guard let now = current else {
+            current = turn
+            return true
+        }
+        if turn.alarm && !now.alarm {
+            waiting.insert(turn, at: waiting.firstIndex { !$0.alarm } ?? waiting.count)
+            end(now, why: "It was stopped for an alarm.")
+        } else {
+            waiting.append(turn)
+        }
+        return await withCheckedContinuation { c in
+            if current === turn { c.resume(returning: true) } else { turn.go = c }
+        }
+    }
+
+    /// A line's turn is over: the next line waiting has its turn.
+    func pass(_ turn: Turn) {
+        guard current === turn else { return }
+        current = nil
+        guard !waiting.isEmpty else { return }
+        let next = waiting.removeFirst()
+        current = next
+        next.go?.resume(returning: true)
+        next.go = nil
+    }
+
+    /// Ends a line: one fetching its sound isn't played, and one playing stops now.
+    private func end(_ turn: Turn, why: String) {
+        turn.stopped = why
+        guard current === turn, let p = player else { return }
+        p.stop()
+        player = nil
+        finish(VoiceLine.data("failed", why: why))
+    }
+
+    private func finish(_ data: [String: Any]) {
         let c = finished
         finished = nil
         c?.resume(returning: data)
@@ -106,7 +166,7 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
         Task { @MainActor in
             guard player === self.player else { return }
             self.player = nil
-            self.end(flag ? VoiceLine.data("played") : VoiceLine.data("failed", why: "The line didn't play to its end."))
+            self.finish(flag ? VoiceLine.data("played") : VoiceLine.data("failed", why: "The line didn't play to its end."))
         }
     }
 
@@ -114,7 +174,7 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
         Task { @MainActor in
             guard player === self.player else { return }
             self.player = nil
-            self.end(VoiceLine.data("failed", why: "The line's sound couldn't be read."))
+            self.finish(VoiceLine.data("failed", why: "The line's sound couldn't be read."))
         }
     }
 }

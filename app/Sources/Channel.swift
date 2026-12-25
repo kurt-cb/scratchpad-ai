@@ -2,8 +2,9 @@ import Foundation
 import UIKit
 
 /// The agent channel, version 1: a long poll over https through the pinned key, with the token as
-/// Bearer. The app does the commands in seq order, answers each with exactly one result, and posts
-/// its events oldest first. A 401 stops the channel; no answer, or a 5xx, is asked again after 1, 2,
+/// Bearer. The app starts the commands in seq order, each in a task of its own so the channel keeps
+/// asking while one runs, answers each with exactly one result when it's done, and posts its events
+/// oldest first. A result a post didn't take is posted again before the next poll. A 401 stops the channel; no answer, or a 5xx, is asked again after 1, 2,
 /// 4… seconds, up to 30.
 ///
 /// References: docs/DESIGN.md, section 3
@@ -90,8 +91,8 @@ struct PinnedChannelTransport: ChannelTransport {
     }
 }
 
-/// One run of the channel: hello, then poll, do each command and post its result, until stopped or
-/// the server no longer knows this device.
+/// One run of the channel: hello, then poll and start each command, until stopped or the server no
+/// longer knows this device. Each command's result is posted when it's done.
 @MainActor
 final class Channel {
     /// What a command does, by its name. A command named nowhere here is answered that the app
@@ -108,6 +109,13 @@ final class Channel {
     private(set) var failures = 0
     /// Set once the server has said it no longer knows this device.
     private(set) var refused = false
+    /// The commands being done, and the results not posted yet, oldest first.
+    private var doing: [UUID: Task<Void, Never>] = [:]
+    private var unsent: [[String: Any]] = []
+    /// Whether results are being posted, and who waits to post: one post at a time, so none is
+    /// posted twice.
+    private var posting = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
 
     init(transport: ChannelTransport, doers: [String: Doer],
          hello: (@MainActor ([String]) -> [String: Any])? = nil,
@@ -139,6 +147,7 @@ final class Channel {
     /// no longer knows the device, or can't be reached, isn't told.
     func farewell() async {
         stop()
+        unsent = []
         guard !refused else { return }
         try? await transport.post([["event": "bye"]])
     }
@@ -152,6 +161,7 @@ final class Channel {
                     try await transport.post([hello(does)])
                     greeted = true
                 }
+                try await flush()
                 let answer = try await transport.poll(ledger.query)
                 guard let taken = ledger.take(answer) else {
                     throw ViewerError.words("The server's channel answer isn't the contract's.", fix: nil)
@@ -160,7 +170,7 @@ final class Channel {
                 if taken.restarted { try await transport.post([hello(does)]) }
                 for command in taken.commands {
                     if Task.isCancelled { return }
-                    try await transport.post([await result(of: command)])
+                    begin(command)
                 }
             } catch let e as ViewerError where e.unpaired {
                 task = nil
@@ -172,6 +182,46 @@ final class Channel {
                 failures += 1
                 await sleep(ChannelLedger.retry(after: failures))
             }
+        }
+    }
+
+    /// Does a command in a task of its own, and posts its result when it's done.
+    private func begin(_ command: ChannelCommand) {
+        let id = UUID()
+        doing[id] = Task { [weak self] in
+            guard let self else { return }
+            let result = await self.result(of: command)
+            self.unsent.append(result)
+            try? await self.flush()
+            self.doing[id] = nil
+        }
+    }
+
+    /// Waits until every command started is done, and its result posted or kept for the next post.
+    func settled() async {
+        while let task = doing.values.first {
+            await task.value
+        }
+    }
+
+    /// Posts the results not posted yet, oldest first, one post at a time. Those a failed post
+    /// didn't take stay for the next.
+    private func flush() async throws {
+        while posting {
+            await withCheckedContinuation { waiters.append($0) }
+        }
+        posting = true
+        defer {
+            posting = false
+            let waiting = waiters
+            waiters = []
+            for w in waiting { w.resume() }
+        }
+        while !unsent.isEmpty {
+            let batch = Array(unsent.prefix(50))
+            let ids = Set(batch.compactMap { $0["id"] as? String })
+            try await transport.post(batch)
+            unsent.removeAll { ids.contains(($0["id"] as? String) ?? "") }
         }
     }
 
