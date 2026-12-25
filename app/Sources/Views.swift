@@ -422,8 +422,8 @@ enum Icons {
 }
 
 /// Settings, in two sections: the app's own first (the pairings, each its server and its user, to
-/// switch to one or forget it, the addresses the app stopped, and About), then the open pairing's
-/// server's.
+/// switch to one or forget it, the open pairing's mic and speaker when its profile has them, the
+/// addresses the app stopped, and About), then the open pairing's server's.
 ///
 /// References: docs/DESIGN.md, section 2, "Settings and About"
 struct SettingsView: View {
@@ -471,6 +471,7 @@ struct SettingsView: View {
                 } footer: {
                     Text("Tap one to switch to it. One server can be paired as several users, each its own pairing.")
                 }
+                soundSection
                 Section("Addresses stopped") {
                     if stopped.entries.isEmpty {
                         Text("None. A page that tries to go to another server is stopped, and listed here.")
@@ -503,6 +504,37 @@ struct SettingsView: View {
                 }
             } message: {
                 Text("Its key, its token and its pages' data go from this iPad. Pairing again needs a new code from the server.")
+            }
+        }
+    }
+}
+
+extension SettingsView {
+    /// The open pairing's mic mode and speaker switch, the same ones the bar's buttons set, when its
+    /// profile has the mic or the voice.
+    @ViewBuilder
+    var soundSection: some View {
+        let id = host.pairing.id
+        let mode = model.micMode(id, profile: host.profile)
+        let voice = host.profile.features.voice != nil
+        if mode != nil || voice {
+            Section {
+                if let mode {
+                    Picker("Mic", selection: Binding(get: { mode }, set: { model.setMicMode($0, for: id) })) {
+                        ForEach(MicMode.offered(host.profile.features.mic), id: \.self) { choice in
+                            Label(choice.label, systemImage: choice.icon).tag(choice)
+                        }
+                    }
+                    .accessibilityIdentifier("settings-mic")
+                }
+                if voice {
+                    Toggle("Speaker", isOn: Binding(get: { model.speakerOn(id) }, set: { model.setSpeaker($0, for: id) }))
+                        .accessibilityIdentifier("settings-speaker")
+                }
+            } header: {
+                Text("Mic and speaker for \(host.pairing.name)")
+            } footer: {
+                Text("Kept for this pairing, the same as the bar's buttons. The speaker switch never silences a line the server says it can't.")
             }
         }
     }
