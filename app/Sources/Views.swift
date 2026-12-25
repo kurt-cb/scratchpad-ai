@@ -317,6 +317,7 @@ struct ServerView: View {
             ForEach(host.profile.pages) { button in
                 Button {
                     host.show(button.id)
+                    model.tellState()
                 } label: {
                     VStack(spacing: 2) {
                         icon(button.icon)
@@ -329,6 +330,26 @@ struct ServerView: View {
             }
             ForEach(host.profile.talks) { button in
                 talkButton(button)
+            }
+            if let mode = model.micMode(host.pairing.id, profile: host.profile) {
+                Menu {
+                    ForEach(MicMode.offered(host.profile.features.mic), id: \.self) { choice in
+                        Button {
+                            model.setMicMode(choice, for: host.pairing.id)
+                        } label: {
+                            Label(choice.label, systemImage: choice.icon)
+                        }
+                    }
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: mode.icon)
+                        Text("Mic").font(.caption)
+                    }
+                    .frame(minWidth: 64, minHeight: 44)
+                    .foregroundStyle(tint)
+                }
+                .accessibilityIdentifier("mic")
+                .accessibilityValue(mode.label)
             }
             if host.profile.features.voice != nil {
                 let on = model.speakerOn(host.pairing.id)

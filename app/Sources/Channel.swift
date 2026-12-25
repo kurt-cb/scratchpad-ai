@@ -102,6 +102,7 @@ final class Channel {
     private let transport: ChannelTransport
     private let doers: [String: Doer]
     private let hello: @MainActor ([String]) -> [String: Any]
+    private let whatsShown: (@MainActor () -> [String: Any]?)?
     private let unpaired: @MainActor (ViewerError) -> Void
     private let sleep: (TimeInterval) async -> Void
     private var ledger = ChannelLedger()
@@ -116,14 +117,18 @@ final class Channel {
     /// posted twice.
     private var posting = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
+    /// Set once this run's hello has gone.
+    private(set) var greeted = false
 
     init(transport: ChannelTransport, doers: [String: Doer],
          hello: (@MainActor ([String]) -> [String: Any])? = nil,
+         state: (@MainActor () -> [String: Any]?)? = nil,
          unpaired: @escaping @MainActor (ViewerError) -> Void,
          sleep: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }) {
         self.transport = transport
         self.doers = doers
         self.hello = hello ?? { Channel.hello($0) }
+        self.whatsShown = state
         self.unpaired = unpaired
         self.sleep = sleep
     }
@@ -152,13 +157,20 @@ final class Channel {
         try? await transport.post([["event": "bye"]])
     }
 
+    /// Posts one event of the app's own, such as `state`, once hello has gone. One the server can't
+    /// take now is let go: the next `state` says what's shown again.
+    func tell(_ event: [String: Any]) async {
+        guard !refused, greeted else { return }
+        try? await transport.post([event])
+    }
+
     /// Runs until cancelled, or until a 401, which it reports once.
     func run() async {
-        var greeted = false
+        greeted = false
         while !Task.isCancelled {
             do {
                 if !greeted {
-                    try await transport.post([hello(does)])
+                    try await transport.post(greeting())
                     greeted = true
                 }
                 try await flush()
@@ -167,7 +179,7 @@ final class Channel {
                     throw ViewerError.words("The server's channel answer isn't the contract's.", fix: nil)
                 }
                 failures = 0
-                if taken.restarted { try await transport.post([hello(does)]) }
+                if taken.restarted { try await transport.post(greeting()) }
                 for command in taken.commands {
                     if Task.isCancelled { return }
                     begin(command)
@@ -225,6 +237,12 @@ final class Channel {
         }
     }
 
+    /// The hello, then what's shown now, when the app says.
+    private func greeting() -> [[String: Any]] {
+        guard let shown = whatsShown?() else { return [hello(does)] }
+        return [hello(does), shown]
+    }
+
     /// The one result a command is answered with.
     func result(of command: ChannelCommand) async -> [String: Any] {
         var event: [String: Any] = ["event": "result", "id": command.id]
@@ -253,5 +271,16 @@ final class Channel {
                 "screen": ["width": max(1, Int(screen.bounds.width)), "height": max(1, Int(screen.bounds.height)),
                            "scale": Double(screen.scale)],
                 "foreground": UIApplication.shared.applicationState != .background]
+    }
+
+    /// The `state` event: the page button shown and its path, no overlay and no viewer,
+    /// in front or not, and the mic's mode and the speaker switch when the profile has them.
+    nonisolated static func state(button: String, url: String, foreground: Bool, mic: MicMode?,
+                                  speakerOn: Bool?) -> [String: Any] {
+        var event: [String: Any] = ["event": "state", "button": button, "url": url, "overlay": NSNull(),
+                                    "view": NSNull(), "foreground": foreground]
+        if let mic { event["mic"] = mic.rawValue }
+        if let speakerOn { event["speaker"] = speakerOn ? "on" : "off" }
+        return event
     }
 }
