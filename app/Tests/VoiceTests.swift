@@ -190,6 +190,33 @@ final class VoiceTests: XCTestCase {
     }
 
     @MainActor
+    func testTheMicClosingGivesTheSoundBackOnlyWhenNoLineHasItsTurn() async {
+        let given = Played()
+        let voice = VoicePlayer(fetch: { _ in Data() }, speakerOn: { true },
+                                giveBack: { given.lines.append("given back") })
+        let line = VoicePlayer.Turn(alarm: false)
+        _ = await voice.take(line)
+        voice.micClosed()
+        XCTAssertEqual(given.lines, [], "a line has its turn")
+        voice.pass(line)
+        XCTAssertEqual(given.lines, ["given back"], "the line gives it back when its turn is over")
+        voice.micClosed()
+        XCTAssertEqual(given.lines, ["given back", "given back"], "no line has its turn")
+    }
+
+    @MainActor
+    func testClosingAPairingWithNoVoiceGivesTheSoundBack() {
+        let suite = "viewer-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = AppModel(store: PairingStore(defaults: defaults, secrets: MemoryStore()), defaults: defaults, asks: false)
+        let given = Played()
+        model.giveBack = { given.lines.append("given back") }
+        model.showList()
+        XCTAssertEqual(given.lines, ["given back"], "the mic closed, and no voice holds a line")
+    }
+
+    @MainActor
     func testAPlayWithNoSoundIsRefusedInWords() async {
         let voice = VoicePlayer(fetch: { _ in Data() }, speakerOn: { true })
         guard case let .refused(words, _) = await voice.play(["text": "Hello."]) else { return XCTFail("taken") }

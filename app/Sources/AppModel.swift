@@ -45,6 +45,9 @@ final class AppModel: ObservableObject {
     /// The talk button held now, by its id.
     @Published private(set) var talkingTo: String?
     private var voice: VoicePlayer?
+    /// Gives the iPad's sound back, once no line has its turn and no mic runs:
+    /// `SoundSession.giveBack`, unless a test gives its own.
+    var giveBack: () -> Void = SoundSession.giveBack
     /// When the channel was last told what's shown, and the telling waiting for its second.
     private var stateTold = Date.distantPast
     private var stateLater: Task<Void, Never>?
@@ -197,7 +200,7 @@ final class AppModel: ObservableObject {
                 guard status == 200 else { throw ViewerError.refusal(data, status: status) }
                 return data
             }, speakerOn: { [weak self] in self?.speakerOn(pairing.id) ?? true },
-               micRunning: { [weak self] in self?.mic.running ?? false })
+               micRunning: { [weak self] in self?.mic.running ?? false }, giveBack: giveBack)
             doers.merge(voice.doers) { _, voices in voices }
             self.voice = voice
         }
@@ -297,10 +300,10 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// The mic closes, and with no line playing, the iPad's sound is given back.
+    /// The mic closes, and with no line having its turn, the iPad's sound is given back.
     private func closeMic() {
         mic.close()
-        if voice?.current == nil { SoundSession.giveBack() }
+        if let voice { voice.micClosed() } else { giveBack() }
     }
 
     private func talkStopped(_ why: ViewerError) {

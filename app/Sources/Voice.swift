@@ -186,6 +186,12 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
         Task { @MainActor in self.interrupted() }
     }
 
+    /// The mic closed: with no line having its turn, the iPad's sound is given back. A line that
+    /// has it gives the sound back when its turn is over.
+    func micClosed() {
+        if current == nil { giveBack() }
+    }
+
     /// A line's turn is over: the next line waiting has its turn. With none waiting and no mic
     /// running, the iPad's sound is given back.
     func pass(_ turn: Turn) {
