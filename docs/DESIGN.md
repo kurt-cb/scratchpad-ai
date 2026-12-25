@@ -217,7 +217,7 @@ Every other path comes from the profile.
 | feature | what the app does |
 |---|---|
 | `channel` | asks `path` for commands, and posts its events there (section 3) |
-| `device_cookie` | gives the token as the cookie `name` to `paths` only |
+| `device_cookie` | gives the token as the cookie `name` to `paths` only, up to 16 |
 | `mic` | shows the mic button with these `modes` (mute, push to talk, open), starting at `start` the first time; the pages hear it through the bridge |
 | `talk` | sends a talk button's turns to `path` (section 4) |
 | `voice` | plays the channel's `play` commands, and shows the speaker switch; with `background`, goes on asking with the screen off where the platform lets it |

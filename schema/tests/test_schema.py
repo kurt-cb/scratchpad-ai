@@ -126,6 +126,14 @@ def test_a_rule_breaking_example_breaks_only_that_rule(path):
         assert len(problems(definition, doc)) == 1, path.name
 
 
+@pytest.mark.parametrize("count, taken", [(16, True), (17, False)])
+def test_the_device_cookie_goes_to_at_most_16_paths(count, taken):
+    doc = json.loads((SCHEMA / "examples" / "profile.minimal.json").read_text())
+    doc["features"] = {"device_cookie": {"name": "device",
+                                         "paths": [f"/p{i}/" for i in range(count)]}}
+    assert validator("profile").is_valid(doc) is taken
+
+
 def test_every_example_names_a_definition():
     for path in examples("examples") + examples("not-valid"):
         assert definition_of(path) in WHERE, f"{path.name}: no definition {definition_of(path)!r}"
