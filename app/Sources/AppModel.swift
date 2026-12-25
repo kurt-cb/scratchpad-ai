@@ -158,7 +158,7 @@ final class AppModel: ObservableObject {
     }
 
     private func closeOpen() {
-        channel?.stop()
+        if let channel { Task { await channel.farewell() } }
         channel = nil
         voice?.stop()
         voice = nil

@@ -106,6 +106,8 @@ final class Channel {
     private var ledger = ChannelLedger()
     private var task: Task<Void, Never>?
     private(set) var failures = 0
+    /// Set once the server has said it no longer knows this device.
+    private(set) var refused = false
 
     init(transport: ChannelTransport, doers: [String: Doer],
          hello: (@MainActor ([String]) -> [String: Any])? = nil,
@@ -133,6 +135,14 @@ final class Channel {
         task = nil
     }
 
+    /// Stops asking, and says bye: the app is closing this pairing, or forgetting it. A server that
+    /// no longer knows the device, or can't be reached, isn't told.
+    func farewell() async {
+        stop()
+        guard !refused else { return }
+        try? await transport.post([["event": "bye"]])
+    }
+
     /// Runs until cancelled, or until a 401, which it reports once.
     func run() async {
         var greeted = false
@@ -154,6 +164,7 @@ final class Channel {
                 }
             } catch let e as ViewerError where e.unpaired {
                 task = nil
+                refused = true
                 unpaired(e)
                 return
             } catch {
