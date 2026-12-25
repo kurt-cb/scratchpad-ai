@@ -67,7 +67,8 @@ needed to change it.
     the pairing, with why.
 - **Sends a talk button's turn to the server's talk path,** when its profile has `talk`.
   - The mic opens only while the button is held, or from one press to the next when the profile
-    says the button isn't held. The app asks for the mic the first time.
+    says the button isn't held. One press is one turn, and a press the iPad cancels ends it. The
+    app asks for the mic the first time.
   - The sound goes as it's said, in numbered parts of 16 kHz mono PCM, the last marked as the end.
     A part the server refuses ends the turn, and the app says why in the server's words.
   - The reply comes back as `play` on the channel.
