@@ -67,10 +67,18 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
     private(set) var current: Turn?
     private(set) var waiting: [Turn] = []
 
-    init(fetch: @escaping Fetch, speakerOn: @escaping () -> Bool) {
+    /// `notifications` is where the iPad says another sound took its speaker: the default centre.
+    init(fetch: @escaping Fetch, speakerOn: @escaping () -> Bool,
+         notifications: NotificationCenter = .default) {
         self.fetch = fetch
         self.speakerOn = speakerOn
+        super.init()
+        notifications.addObserver(self, selector: #selector(interruption(_:)),
+                                  name: AVAudioSession.interruptionNotification, object: nil)
     }
+
+    /// Why a line ends when another sound takes the iPad's speaker.
+    static let interruptedWhy = "Another sound took the iPad's speaker, such as a call."
 
     /// The channel's doers for the voice.
     var doers: [String: Channel.Doer] {
@@ -101,6 +109,10 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
                 try session.setCategory(.playback, mode: .spokenAudio, options: line.alarm ? [] : [.duckOthers])
             }
             try session.setActive(true)
+        } catch {
+            return .done(VoiceLine.data("failed", why: "The iPad didn't give this app its speaker: another app holds its sound, such as a call."))
+        }
+        do {
             let p = try AVAudioPlayer(data: sound)
             p.delegate = self
             player = p
@@ -142,6 +154,18 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
         return await withCheckedContinuation { c in
             if current === turn { c.resume(returning: true) } else { turn.go = c }
         }
+    }
+
+    /// Another sound took the iPad's speaker: the line whose turn it is ends, since the iPad pauses
+    /// it and says nothing when it would have ended. The lines waiting keep their turns.
+    func interrupted() {
+        if let now = current { end(now, why: Self.interruptedWhy) }
+    }
+
+    @objc nonisolated private func interruption(_ note: Notification) {
+        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
+        Task { @MainActor in self.interrupted() }
     }
 
     /// A line's turn is over: the next line waiting has its turn.

@@ -63,6 +63,9 @@ needed to change it.
   - A line is fetched through the key and played as it is. The server says whether it's an alarm
     and whether the speaker switch may silence it. A line that doesn't sound is answered `muted`
     or `failed`, with why.
+  - Lines play in the playback category, which sounds with the iPad's silent mode on. An alarm
+    interrupts other apps' sound, and an ordinary line lowers it. A line another sound interrupts,
+    such as a call, ends `failed`, and the next line has its turn.
   - The speaker switch is on the bar and in Settings, kept per pairing, and only the person
     changes it.
   - Closing or forgetting the pairing says `bye`. A server that no longer knows the device closes
