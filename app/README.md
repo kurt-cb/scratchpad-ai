@@ -45,8 +45,9 @@ needed to change it.
   one marked `under` from the start. The server's own icons are fetched through the key and tinted.
   A link to a new window opens in the same page.
 - **Settings, in two sections:**
-  - the app's: the pairings, each with its user, to switch to one or forget it; the addresses
-    stopped; and About;
+  - the app's: the pairings, each with its user, to switch to one or forget it; the open
+    pairing's mic mode and speaker switch, when its profile has the mic or the voice; the
+    addresses stopped; and About;
   - the open server's: the settings its profile declares, each a toggle or a choice, read when
     Settings opens and set one at a time, a refusal said in the server's words; or the server's
     own settings page, in the pairing's own web data store; or a line saying it has none.
@@ -62,7 +63,8 @@ needed to change it.
   - A line is fetched through the key and played as it is. The server says whether it's an alarm
     and whether the speaker switch may silence it. A line that doesn't sound is answered `muted`
     or `failed`, with why.
-  - The speaker switch is on the bar, kept per pairing, and only the person changes it.
+  - The speaker switch is on the bar and in Settings, kept per pairing, and only the person
+    changes it.
   - Closing or forgetting the pairing says `bye`. A server that no longer knows the device closes
     the pairing, with why.
 - **Sends a talk button's turn to the server's talk path,** when its profile has `talk`.
@@ -74,8 +76,8 @@ needed to change it.
   - The reply comes back as `play` on the channel.
 - **Shows the mic button,** when its profile has `mic`, with the modes it gives: mute and push to
   talk. Open mic waits for the page bridge.
-  - A tap opens the modes. The mode is kept per pairing, starts at the profile's `start` the first
-    time, and only the person changes it.
+  - A tap opens the modes, and Settings has them too. The mode is kept per pairing, starts at the
+    profile's `start` the first time, and only the person changes it.
   - The channel's `state` event says the mode, the speaker switch, the page shown and its path,
     after each hello and at most once a second when one changes. No page hears the mode yet.
 - **Says in words** every refusal a server gives, and every address it stops a page going to.
