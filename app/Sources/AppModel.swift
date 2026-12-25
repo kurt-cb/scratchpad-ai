@@ -34,6 +34,9 @@ final class AppModel: ObservableObject {
 
     private let defaults: UserDefaults
     private let asks: Bool
+    /// Who asks a server at a start, and how the channel reaches it.
+    private let asker: ServerAsking
+    private let channelTransport: (Pairing, String, Profile.Features.Channel) -> ChannelTransport
     /// The last asking of a server for its profile, which the next one waits for.
     private var asking: Task<ViewerError?, Never>?
     private var watching: AnyCancellable?
@@ -52,13 +55,26 @@ final class AppModel: ObservableObject {
     private var stateTold = Date.distantPast
     private var stateLater: Task<Void, Never>?
 
-    /// - Parameter asks: ask the server what it knows of the device each time a pairing opens.
+    /// - Parameters:
+    ///   - asks: ask the server what it knows of the device each time a pairing opens.
+    ///   - asker: who asks it: the client, unless a test gives its own.
+    ///   - channelTransport: how the channel reaches the server, given the pairing, its token and the
+    ///     profile's channel: through the pinned key, unless a test gives its own.
     init(store: PairingStore = PairingStore(), defaults: UserDefaults = .standard,
-         client: PairingClient = PairingClient(), asks: Bool = true) {
+         client: PairingClient = PairingClient(), asks: Bool = true, asker: ServerAsking? = nil,
+         channelTransport: ((Pairing, String, Profile.Features.Channel) -> ChannelTransport)? = nil) {
         self.store = store
         self.defaults = defaults
         self.client = client
         self.asks = asks
+        self.asker = asker ?? client
+        if let channelTransport {
+            self.channelTransport = channelTransport
+        } else {
+            self.channelTransport = { pairing, token, channel in
+                PinnedChannelTransport(pairing: pairing, token: token, path: channel.path, waitS: channel.waitS ?? 25)
+            }
+        }
         watching = store.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         let first = store.current
         store.current = nil
@@ -186,7 +202,7 @@ final class AppModel: ObservableObject {
     /// The channel, for a profile that has it: the page commands, and the voice's when the profile
     /// has the voice too.
     private func startChannel(_ pairing: Pairing, profile: Profile, token: String) {
-        guard let path = profile.features.channel?.path else { return }
+        guard let feature = profile.features.channel else { return }
         var doers = AppModel.pageDoers(host: { [weak self] in
             self?.openHost?.pairing.id == pairing.id ? self?.openHost : nil
         }, asked: { [weak self] in
@@ -204,8 +220,7 @@ final class AppModel: ObservableObject {
             doers.merge(voice.doers) { _, voices in voices }
             self.voice = voice
         }
-        let transport = PinnedChannelTransport(pairing: pairing, token: token, path: path,
-                                               waitS: profile.features.channel?.waitS ?? 25)
+        let transport = channelTransport(pairing, token, feature)
         let channel = Channel(transport: transport, doers: doers, state: { [weak self] in self?.shownState() },
                               unpaired: { [weak self] e in
             self?.cannotOpen(pairing.id, .words("\(pairing.name) no longer knows this device: \(e.words)",
@@ -413,10 +428,10 @@ final class AppModel: ObservableObject {
 
     private func askNow(_ pairing: Pairing, token: String) async -> ViewerError? {
         do {
-            let me = try await client.me(pairing, token: token)
+            let me = try await asker.me(pairing, token: token)
             if let user = PairingClient.user(of: me["device"]) { store.learn(user, for: pairing.id) }
             let held = store.pairing(pairing.id)?.profile
-            guard let json = try await client.profile(pairing, token: token, holding: held?.revision) else { return nil }
+            guard let json = try await asker.profile(pairing, token: token, holding: held?.revision) else { return nil }
             // Compared as profiles: the same profile can be written with its keys in another order.
             let newer = try Profile.decode(json)
             if newer != held {

@@ -135,3 +135,11 @@ struct PairingClient {
         return c
     }
 }
+
+/// What the app asks a paired server at a start: what it knows of this device, then its profile.
+protocol ServerAsking {
+    func me(_ pairing: Pairing, token: String) async throws -> [String: Any]
+    func profile(_ pairing: Pairing, token: String, holding revision: String?) async throws -> Data?
+}
+
+extension PairingClient: ServerAsking {}
