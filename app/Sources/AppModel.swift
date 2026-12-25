@@ -34,6 +34,8 @@ final class AppModel: ObservableObject {
 
     private let defaults: UserDefaults
     private let asks: Bool
+    /// The last asking of a server for its profile, which the next one waits for.
+    private var asking: Task<ViewerError?, Never>?
     private var watching: AnyCancellable?
     /// The open pairing's channel and voice, when its profile has both.
     private var channel: Channel?
@@ -178,26 +180,74 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// The channel, with the voice's commands, for a profile that has both.
+    /// The channel, for a profile that has it: the page commands, and the voice's when the profile
+    /// has the voice too.
     private func startChannel(_ pairing: Pairing, profile: Profile, token: String) {
-        guard let path = profile.features.channel?.path, profile.features.voice != nil else { return }
-        let client = client
-        let voice = VoicePlayer(fetch: { sound in
-            let (status, data) = try await client.request(pairing.address, pin: pairing.pin, path: sound, token: token)
-            guard status == 200 else { throw ViewerError.refusal(data, status: status) }
-            return data
-        }, speakerOn: { [weak self] in self?.speakerOn(pairing.id) ?? true },
-           micRunning: { [weak self] in self?.mic.running ?? false })
+        guard let path = profile.features.channel?.path else { return }
+        var doers = AppModel.pageDoers(host: { [weak self] in
+            self?.openHost?.pairing.id == pairing.id ? self?.openHost : nil
+        }, asked: { [weak self] in
+            guard let self else { return .words("This pairing's pages are closed.", fix: nil) }
+            return await self.refresh(pairing, token: token)
+        }, shownChanged: { [weak self] in self?.tellState() })
+        if profile.features.voice != nil {
+            let client = client
+            let voice = VoicePlayer(fetch: { sound in
+                let (status, data) = try await client.request(pairing.address, pin: pairing.pin, path: sound, token: token)
+                guard status == 200 else { throw ViewerError.refusal(data, status: status) }
+                return data
+            }, speakerOn: { [weak self] in self?.speakerOn(pairing.id) ?? true },
+               micRunning: { [weak self] in self?.mic.running ?? false })
+            doers.merge(voice.doers) { _, voices in voices }
+            self.voice = voice
+        }
         let transport = PinnedChannelTransport(pairing: pairing, token: token, path: path,
                                                waitS: profile.features.channel?.waitS ?? 25)
-        let channel = Channel(transport: transport, doers: voice.doers, state: { [weak self] in self?.shownState() },
+        let channel = Channel(transport: transport, doers: doers, state: { [weak self] in self?.shownState() },
                               unpaired: { [weak self] e in
             self?.cannotOpen(pairing.id, .words("\(pairing.name) no longer knows this device: \(e.words)",
                                                 fix: "Pair again, with the code the server shows."))
         })
-        self.voice = voice
         self.channel = channel
         channel.start()
+    }
+
+    /// The channel's page commands: `show` and `reload` on the open pairing's pages, and `profile`,
+    /// which asks the server again as at a start. Each is answered in words when it can't be done.
+    static func pageDoers(host: @escaping @MainActor () -> PageHost?,
+                          asked: @escaping @MainActor () async -> ViewerError?,
+                          shownChanged: @escaping @MainActor () -> Void) -> [String: Channel.Doer] {
+        let closed = ChannelOutcome.refused("This pairing's pages are closed.", fix: nil)
+        return [
+            "show": { c in
+                guard let button = c.args["button"] as? String else {
+                    return .refused("The show names no page button.", fix: nil)
+                }
+                guard c.args["path"] == nil || c.args["path"] is String else {
+                    return .refused("The show's path isn't a path on this server.", fix: nil)
+                }
+                guard let pages = host() else { return closed }
+                switch pages.show(button, path: c.args["path"] as? String) {
+                case let .success(url):
+                    shownChanged()
+                    return .done(["button": button, "url": url])
+                case let .failure(e):
+                    return .refused(e.words, fix: e.fix)
+                }
+            },
+            "reload": { c in
+                guard c.args["button"] == nil || c.args["button"] is String else {
+                    return .refused("The reload's button isn't a page button's name.", fix: nil)
+                }
+                guard let pages = host() else { return closed }
+                if let e = pages.loadAgain(c.args["button"] as? String) { return .refused(e.words, fix: e.fix) }
+                return .done(nil)
+            },
+            "profile": { _ in
+                if let e = await asked() { return .refused(e.words, fix: e.fix) }
+                return .done(nil)
+            },
+        ]
     }
 
     // -- the talk path -----------------------------------------------------------------------------
@@ -343,28 +393,47 @@ final class AppModel: ObservableObject {
     /// server that no longer knows the device closes the pairing, with why. A server that can't be
     /// reached is said by the pages themselves.
     private func ask(_ pairing: Pairing, token: String) {
-        Task {
-            do {
-                let me = try await client.me(pairing, token: token)
-                if let user = PairingClient.user(of: me["device"]) { store.learn(user, for: pairing.id) }
-                let held = store.pairing(pairing.id)?.profile
-                guard let json = try await client.profile(pairing, token: token, holding: held?.revision) else { return }
-                // Compared as profiles: the same profile can be written with its keys in another order.
-                let newer = try Profile.decode(json)
-                if newer != held {
-                    store.update(pairing.id, profileJSON: json)
-                    if let host = openHost, host.pairing.id == pairing.id, let kept = store.pairing(pairing.id) {
-                        if !host.take(newer, from: kept) { open(pairing.id, asking: false) }
-                    }
+        Task { _ = await refresh(pairing, token: token) }
+    }
+
+    /// Asks as `ask` says, one asking at a time, so two never both take the same newer profile.
+    /// Why it couldn't, or nil.
+    func refresh(_ pairing: Pairing, token: String) async -> ViewerError? {
+        let before = asking
+        let this = Task { () -> ViewerError? in
+            _ = await before?.value
+            return await self.askNow(pairing, token: token)
+        }
+        asking = this
+        return await this.value
+    }
+
+    private func askNow(_ pairing: Pairing, token: String) async -> ViewerError? {
+        do {
+            let me = try await client.me(pairing, token: token)
+            if let user = PairingClient.user(of: me["device"]) { store.learn(user, for: pairing.id) }
+            let held = store.pairing(pairing.id)?.profile
+            guard let json = try await client.profile(pairing, token: token, holding: held?.revision) else { return nil }
+            // Compared as profiles: the same profile can be written with its keys in another order.
+            let newer = try Profile.decode(json)
+            if newer != held {
+                store.update(pairing.id, profileJSON: json)
+                if let host = openHost, host.pairing.id == pairing.id, let kept = store.pairing(pairing.id) {
+                    if !host.take(newer, from: kept) { open(pairing.id, asking: false) }
                 }
-            } catch let e as ViewerError where e.unpaired {
-                cannotOpen(pairing.id, .words("\(pairing.name) no longer knows this device: \(e.words)",
-                                              fix: "Pair again, with the code the server shows."))
-            } catch let e as ViewerError {
-                if case .refused = e, isOpen(pairing) {
-                    words = .words("\(pairing.name): \(e.words)", fix: e.fix)
-                }
-            } catch {}
+            }
+            return nil
+        } catch let e as ViewerError where e.unpaired {
+            cannotOpen(pairing.id, .words("\(pairing.name) no longer knows this device: \(e.words)",
+                                          fix: "Pair again, with the code the server shows."))
+            return e
+        } catch let e as ViewerError {
+            if case .refused = e, isOpen(pairing) {
+                words = .words("\(pairing.name): \(e.words)", fix: e.fix)
+            }
+            return e
+        } catch {
+            return .words("\(pairing.name)'s profile couldn't be read: \(error.localizedDescription)", fix: nil)
         }
     }
 

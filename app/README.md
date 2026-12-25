@@ -53,10 +53,18 @@ needed to change it.
     own settings page, in the pairing's own web data store; or a line saying it has none.
 - **About, in two sections:** the app's name, version, build and licence; then the server's name,
   and the lines its profile declares or its own page.
-- **Plays the server's lines,** when its profile has `channel` and `voice`.
+- **Asks the server's channel for commands,** when its profile has `channel`.
   - The open pairing's channel asks while the app is in front, says hello with what it does, and
-    answers each command once, when it's done: `play` and `stop_audio`, and any other in words. It
-    keeps asking while a line plays, and a result a post didn't take goes with the next.
+    answers each command once, when it's done, and any it doesn't do in words. It keeps asking while
+    a command runs, and a result a post didn't take goes with the next.
+  - `show` shows a page button's page and, with a path on the server, takes that page there. It
+    answers with the button and the path shown.
+  - `reload` loads a page button's page again where it is, past any cached copy, or with no button,
+    every page loaded. A page not loaded yet loads when it's first shown.
+  - `profile` asks the server again, as at a start, and takes its newer profile. One asking waits
+    for the one before, so a newer profile is taken once.
+- **Plays the server's lines,** when its profile has `channel` and `voice`: the channel's `play`
+  and `stop_audio`.
   - Lines play one at a time, in the order they come. An alarm ends an ordinary line and goes
     before every ordinary line waiting, after the alarms already waiting. An alarm playing isn't
     ended for another. `stop_audio` ends the line playing and those waiting.
@@ -93,7 +101,7 @@ needed to change it.
   - If WebKit can't compile those rules, no page opens, and the app says why.
 
 **Not yet:**
-- the channel's other commands, and photos asked for;
+- the channel's `overlay`, `view`, `note`, `screenshot` and `capture`, and photos asked for;
 - the page bridge, so the pages hear the mic's mode, and open mic with it;
 - looking for a paired server by Bonjour again when its address changes;
 - removing a forgotten pairing's web data store at once while another pairing's page loads. WebKit

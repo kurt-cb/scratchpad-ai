@@ -162,6 +162,55 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         shown = id
     }
 
+    /// The channel's `show`: a page button's page shown and, with a path on the server, taken there.
+    /// The path it shows, or why not. A refused show changes nothing.
+    func show(_ id: String, path: String?) -> Result<String, ViewerError> {
+        guard let start = profile.pages.first(where: { $0.id == id })?.path else {
+            return .failure(.words("This server's profile has no page button \(id.prefix(64)).", fix: nil))
+        }
+        if let path, !Profile.isServerPath(path) || pairing.address.url(path) == nil {
+            return .failure(.words("\(path.prefix(64)) isn't a path on this server.", fix: nil))
+        }
+        guard ready, !closed else {
+            return .failure(.words("This server's pages aren't ready yet.", fix: "Send it again in a moment."))
+        }
+        let kept = views[id]
+        if kept == nil {
+            open(id, at: path)
+        } else if let path, let view = kept, let url = pairing.address.url(path) {
+            loaded.remove(id)
+            view.load(URLRequest(url: url))
+        }
+        shown = id
+        if let path { return .success(path) }
+        if let now = kept?.url?.path, now.hasPrefix("/") { return .success(now) }
+        return .success(start)
+    }
+
+    /// The channel's `reload`: a page button's page loaded again where it is, past any cached copy,
+    /// or with no button, every page kept. A page not loaded yet loads when it's first shown.
+    func loadAgain(_ id: String?) -> ViewerError? {
+        guard let id else {
+            for kept in Array(views.keys) { again(kept) }
+            return nil
+        }
+        guard profile.pages.contains(where: { $0.id == id }) else {
+            return .words("This server's profile has no page button \(id.prefix(64)).", fix: nil)
+        }
+        again(id)
+        return nil
+    }
+
+    private func again(_ id: String) {
+        guard let view = views[id] else { return }
+        if view.url == nil {
+            reload(id)
+        } else {
+            loaded.remove(id)
+            _ = view.reloadFromOrigin()
+        }
+    }
+
     func view(_ id: String) -> WKWebView? {
         views[id]
     }
@@ -250,9 +299,10 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         view.removeFromSuperview()
     }
 
-    private func open(_ id: String) {
+    /// Make a page button's page and load it, at its button's path or at `path`.
+    private func open(_ id: String, at path: String? = nil) {
         guard ready, !closed, views[id] == nil, let button = profile.pages.first(where: { $0.id == id }),
-              let path = button.path, let url = pairing.address.url(path) else { return }
+              let start = button.path, let url = pairing.address.url(path ?? start) else { return }
         let view = makeView(named: "page-\(id)")
         views[id] = view
         opened.append(id)

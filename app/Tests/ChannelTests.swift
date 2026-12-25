@@ -155,6 +155,39 @@ final class ChannelTests: XCTestCase {
         XCTAssertTrue(channel.refused)
         XCTAssertEqual(server.posted.flatMap { $0 }.map { $0["event"] as? String }, ["hello"])
     }
+
+    @MainActor
+    private func refusal(_ outcome: ChannelOutcome) -> String? {
+        if case let .refused(words, _) = outcome { return words }
+        return nil
+    }
+
+    @MainActor
+    func testThePageCommandsSayInWordsWhatTheyCantDo() async {
+        var asked = 0
+        var told = 0
+        var answer: ViewerError? = .words("The server didn't answer.", fix: "Try again.")
+        let doers = AppModel.pageDoers(host: { nil }, asked: { asked += 1; return answer },
+                                       shownChanged: { told += 1 })
+        XCTAssertEqual(doers.keys.sorted(), ["profile", "reload", "show"])
+        let cases: [(String, [String: Any], String)] = [
+            ("show", [:], "The show names no page button."),
+            ("show", ["button": "home", "path": 7], "The show's path isn't a path on this server."),
+            ("show", ["button": "home"], "This pairing's pages are closed."),
+            ("reload", ["button": 7], "The reload's button isn't a page button's name."),
+            ("reload", [:], "This pairing's pages are closed."),
+            ("profile", [:], "The server didn't answer."),
+        ]
+        for (cmd, args, said) in cases {
+            let outcome = await doers[cmd]!(ChannelCommand(seq: 1, id: "c1", cmd: cmd, args: args))
+            XCTAssertEqual(refusal(outcome), said, cmd)
+        }
+        XCTAssertEqual(told, 0, "nothing shown changed")
+        answer = nil
+        let done = await doers["profile"]!(ChannelCommand(seq: 2, id: "c2", cmd: "profile", args: [:]))
+        guard case .done(nil) = done else { return XCTFail("a profile the server gave is done") }
+        XCTAssertEqual(asked, 2, "each profile asks the server once")
+    }
 }
 
 /// A server's channel, answering each poll in turn; once they're used, every poll is a 401.

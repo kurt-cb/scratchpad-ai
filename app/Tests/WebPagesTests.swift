@@ -293,6 +293,40 @@ final class WebPagesTests: XCTestCase {
         pages.close()
     }
 
+    func testTheChannelShowsAPageTakesItToAPathAndLoadsItAgainWhereItIs() async throws {
+        let (paired, token) = try await pairedWithExample()
+        let pages = try host(paired, token: token)
+        await pages.prepared()
+        try await until("Home loaded") { pages.loaded.contains("home") }
+
+        XCTAssertEqual(try pages.show("pictures", path: nil).get(), "/pictures", "a page shown at its button's path")
+        XCTAssertEqual(pages.shown, "pictures")
+        try await until("Pictures loaded") { pages.loaded.contains("pictures") }
+        let home = try XCTUnwrap(pages.view("home"))
+        XCTAssertEqual(try pages.show("home", path: "/about").get(), "/about", "a page taken to a path")
+        XCTAssertEqual(pages.shown, "home")
+        XCTAssertTrue(pages.view("home") === home, "in its own view")
+        try await until("Home went to /about") { home.url?.path == "/about" && pages.loaded.contains("home") }
+
+        let refused: [(String, String?)] = [("nowhere", nil), ("pictures", "//other.example/"),
+                                            ("pictures", "https://other.example/")]
+        for (button, path) in refused {
+            guard case .failure = pages.show(button, path: path) else { return XCTFail("\(button) \(path ?? "") is shown") }
+        }
+        XCTAssertEqual(pages.shown, "home", "a refused show changes nothing")
+
+        XCTAssertNil(pages.loadAgain("pictures"))
+        XCTAssertFalse(pages.loaded.contains("pictures"), "a page loads again")
+        XCTAssertTrue(pages.loaded.contains("home"), "and only that one")
+        try await until("Pictures loaded again") { pages.loaded.contains("pictures") }
+        XCTAssertNil(pages.loadAgain(nil))
+        XCTAssertFalse(pages.loaded.contains("home") || pages.loaded.contains("pictures"), "every page loads again")
+        try await until("every page loaded again") { pages.loaded.contains("home") && pages.loaded.contains("pictures") }
+        XCTAssertEqual(home.url?.path, "/about", "where it was")
+        XCTAssertNotNil(pages.loadAgain("nowhere"))
+        pages.close()
+    }
+
     func testBackInTheForegroundTheOpenPagesTakeTheServersNewerProfile() async throws {
         let (paired, token) = try await pairedWithExample()
         var older = paired
