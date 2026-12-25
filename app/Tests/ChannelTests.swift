@@ -67,6 +67,7 @@ final class ChannelTests: XCTestCase {
             sleep: { slept.append($0) })
         XCTAssertEqual(channel.does, ["play", "stop_audio"])
         await channel.run()
+        await channel.settled()
 
         XCTAssertEqual(played, ["c1"])
         XCTAssertEqual(slept, [1])
@@ -84,6 +85,40 @@ final class ChannelTests: XCTestCase {
         XCTAssertEqual(events[3]["id"] as? String, "c3")
         XCTAssertEqual(events[3]["ok"] as? Bool, true)
         XCTAssertNil(events[3]["data"])
+    }
+
+    @MainActor
+    func testALinePlayingDoesntKeepTheChannelFromAskingForTheNextCommand() async {
+        let server = FakeServer(polls: [.success(answer("e1", 1, [(1, "play")])),
+                                        .success(answer("e1", 2, [(2, "stop_audio")]))])
+        var stopped = false
+        let channel = Channel(transport: server, doers: [
+            "play": { _ in
+                for _ in 0..<100 where !stopped { try? await Task.sleep(nanoseconds: 20_000_000) }
+                return .done(["result": stopped ? "failed" : "played"])
+            },
+            "stop_audio": { _ in
+                stopped = true
+                return .done(nil)
+            },
+        ], hello: { _ in ["event": "hello"] }, unpaired: { _ in }, sleep: { _ in })
+        await channel.run()
+        await channel.settled()
+        let results = server.posted.flatMap { $0 }.filter { $0["event"] as? String == "result" }
+        XCTAssertEqual(results.map { $0["id"] as? String }, ["c2", "c1"], "stop_audio was done while the line played")
+        XCTAssertEqual((results.last?["data"] as? [String: Any])?["result"] as? String, "failed")
+    }
+
+    @MainActor
+    func testAResultAPostLostIsPostedAgainBeforeTheNextPoll() async {
+        let server = FakeServer(polls: [.success(answer("e1", 1, [(1, "stop_audio")])), .success(answer("e1", 1, []))])
+        server.failing = [2]
+        let channel = Channel(transport: server, doers: ["stop_audio": { _ in .done(nil) }],
+                              hello: { _ in ["event": "hello"] }, unpaired: { _ in }, sleep: { _ in })
+        await channel.run()
+        await channel.settled()
+        XCTAssertEqual(server.posted.flatMap { $0 }.compactMap { $0["id"] as? String }, ["c1"],
+                       "the result the second post lost went with the next, once")
     }
 
     @MainActor
@@ -123,7 +158,13 @@ private final class FakeServer: ChannelTransport {
         return try polls.removeFirst().get()
     }
 
+    /// The posts that fail, by their number from 1; the rest are kept in `posted`.
+    var failing: Set<Int> = []
+    private var posts = 0
+
     func post(_ events: [[String: Any]]) async throws {
+        posts += 1
+        if failing.contains(posts) { throw ViewerError.words("no answer", fix: nil) }
         posted.append(events)
     }
 }
