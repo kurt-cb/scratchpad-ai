@@ -32,16 +32,32 @@ struct Profile: Decodable, Equatable {
         case items([Setting], values: String)
     }
 
-    /// One setting a server declares: on or off, or one of a few choices.
+    /// One setting a server declares: on or off, one of a few choices, or a number in steps.
     struct Setting: Equatable, Identifiable {
         enum Kind: Equatable {
             case toggle
             case choice([Choice])
+            case number(Steps)
         }
 
         struct Choice: Decodable, Equatable {
             let value: String
             let label: String
+        }
+
+        /// A number's least and greatest values, its step, and the words after it.
+        struct Steps: Equatable {
+            let min: Double
+            let max: Double
+            let step: Double
+            let unit: String?
+
+            /// A value as the person reads it, with its unit; empty until the value is read.
+            func said(_ value: Double?) -> String {
+                guard let value else { return "" }
+                let text = value.rounded() == value && abs(value) < 1e15 ? String(Int(value)) : String(value)
+                return unit.map { "\(text) \($0)" } ?? text
+            }
         }
 
         let id: String
@@ -184,6 +200,10 @@ struct Profile: Decodable, Equatable {
         var label: String?
         var kind: String?
         var choices: [Setting.Choice]?
+        var min: Double?
+        var max: Double?
+        var step: Double?
+        var unit: String?
         var help: String?
 
         var setting: Setting? {
@@ -194,6 +214,11 @@ struct Profile: Decodable, Equatable {
             case "choice":
                 guard let choices, choices.count >= 2 else { return nil }
                 return Setting(id: id, label: label, kind: .choice(choices), help: help)
+            case "number":
+                guard let min, let max, let step, min.isFinite, max.isFinite, step.isFinite, step > 0,
+                      max > min else { return nil }
+                let steps = Setting.Steps(min: min, max: max, step: step, unit: unit.flatMap { $0.isEmpty ? nil : $0 })
+                return Setting(id: id, label: label, kind: .number(steps), help: help)
             default:
                 return nil
             }

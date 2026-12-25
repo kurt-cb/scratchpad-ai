@@ -384,9 +384,10 @@ final class WebPagesTests: XCTestCase {
         XCTAssertFalse(stranger.canChange, "values never read can't be changed")
     }
 
-    func testAValueIsABooleanOrAStringAndNothingElse() throws {
-        let values = try ServerSettings.values(Data(#"{"ok": true, "values": {"a": true, "b": "15", "c": 1, "d": [1]}}"#.utf8))
-        XCTAssertEqual(values, ["a": .on(true), "b": .choice("15")])
+    func testAValueIsABooleanAStringOrANumberAndNothingElse() throws {
+        let values = try ServerSettings.values(Data(#"{"ok": true, "values": {"a": true, "b": "15", "c": 1, "d": [1], "e": 2.5}}"#.utf8))
+        XCTAssertEqual(values, ["a": .on(true), "b": .choice("15"), "c": .number(1), "e": .number(2.5)])
+        XCTAssertEqual(SettingValue.number(3).json as? Double, 3)
         XCTAssertThrowsError(try ServerSettings.values(Data(#"{"ok": true}"#.utf8)))
         XCTAssertEqual(AppInfo.licence, "Apache License 2.0")
     }
