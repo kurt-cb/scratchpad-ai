@@ -7,7 +7,7 @@ then with its user2 code. They run until this program is stopped.
 The servers share one key, since making a key takes a while in pure Python. Each keeps its own
 devices and codes, and its code lasts an hour, longer than any test run.
 
-    python3 tools/serve-examples.py 4
+    python3 tools/serve-examples.py 5
 
 References: example/README.md
 """

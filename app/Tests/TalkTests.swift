@@ -1,9 +1,10 @@
 import XCTest
 @testable import Viewer
 
-/// The talk path's turn: its parts, their numbers and query, and a turn the server ends.
+/// The talk path's turn: its parts, their numbers and query, a turn the server ends, and a turn the
+/// example server answers aloud on the channel.
 ///
-/// References: docs/DESIGN.md, section 4
+/// References: docs/DESIGN.md, sections 3 and 4
 final class TalkTests: XCTestCase {
     func testATurnIsSentInWholePartsOf64KBThenWhatIsLeftWithEnd() {
         var turn = TalkTurn(target: "assistant", id: "t1")
@@ -71,6 +72,51 @@ final class TalkTests: XCTestCase {
         XCTAssertTrue(desk.talks[0].holds)
         let minimal = try Profile.decode(Data(contentsOf: Self.schema.appendingPathComponent("examples/profile.minimal.json")))
         XCTAssertTrue(minimal.talks.isEmpty)
+    }
+
+    /// The example server has no ears in the check, so it hears no words in three seconds of silence,
+    /// and says so as `play` on the channel, with a line the app can fetch.
+    @MainActor
+    func testATurnOfSilenceAtTheExampleServerIsAnsweredAsPlayOnTheChannel() async throws {
+        let s = try ExampleServer.numbered(4)
+        let client = PairingClient()
+        let (pairing, token) = try await client.pair(s.address, code: s.code, deviceName: "Example iPad")
+        let profile = try XCTUnwrap(pairing.profile)
+        let channel = try XCTUnwrap(profile.features.channel, "the example's profile has a channel")
+        let talk = try XCTUnwrap(profile.features.talk?.path, "the example's profile has a talk path")
+        guard case let .talk(target, _)? = profile.talks.first?.kind else {
+            return XCTFail("the example's profile has no talk button")
+        }
+        var played: [[String: Any]] = []
+        let listening = Channel(
+            transport: PinnedChannelTransport(pairing: pairing, token: token, path: channel.path,
+                                              waitS: channel.waitS ?? 25),
+            doers: ["play": { command in
+                played.append(command.args)
+                return .done(nil)
+            }],
+            unpaired: { e in XCTFail("the example server no longer knows the device: \(e.words)") })
+        listening.start()
+        defer { listening.stop() }
+
+        let sender = TalkSender(path: talk, target: target) { query, body in
+            try await client.request(pairing.address, pin: pairing.pin, method: "POST", path: query,
+                                     token: token, body: body)
+        }
+        sender.take(Data(count: 3 * Int(TalkTurn.rate) * 2))
+        let outcome = await sender.finish()
+        XCTAssertEqual(outcome, .heard(nil), "the example's ears are none, so no words were heard")
+
+        let end = Date().addingTimeInterval(20)
+        while played.isEmpty && Date() < end { try await Task.sleep(nanoseconds: 200_000_000) }
+        let line = try XCTUnwrap(played.first, "the reply wasn't played within 20 s")
+        let text = try XCTUnwrap(line["text"] as? String)
+        XCTAssertNotNil(text.range(of: "3.0 seconds of sound"), text)
+        let audio = try XCTUnwrap(line["audio"] as? String)
+        let (status, sound) = try await client.request(pairing.address, pin: pairing.pin, path: audio, token: token)
+        XCTAssertEqual(status, 200)
+        XCTAssertFalse(sound.isEmpty)
+        XCTAssertEqual(played.count, 1)
     }
 
     private static let schema = URL(fileURLWithPath: #filePath)

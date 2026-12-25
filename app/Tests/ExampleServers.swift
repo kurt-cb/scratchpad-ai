@@ -9,7 +9,8 @@ import XCTest
 /// 1. asked with wrong codes, keys and tokens, and its pages loaded;
 /// 2. its code used twice;
 /// 3. paired with through the app's model;
-/// 4. and 5. one server that pairs devices as users: with its user1 code, then its user2 code.
+/// 4. sent a talk turn, and answered on the channel;
+/// 5. and 6. one server that pairs devices as users: with its user1 code, then its user2 code.
 ///
 /// With VIEWER_CHECK=1, which the check sets, a missing server fails the test instead of skipping it.
 ///

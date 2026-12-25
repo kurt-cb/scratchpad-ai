@@ -376,8 +376,8 @@ final class WebPagesTests: XCTestCase {
     // -- one server, two users ------------------------------------------------------------------------
 
     func testOneServerPairedAsTwoUsersHoldsTwoPairingsAndSettingsSwitchesBetweenThem() async throws {
-        let asUser1 = try ExampleServer.numbered(4)
-        let asUser2 = try ExampleServer.numbered(5)
+        let asUser1 = try ExampleServer.numbered(5)
+        let asUser2 = try ExampleServer.numbered(6)
         let defaults = freshDefaults()
         let store = PairingStore(defaults: defaults, secrets: MemoryStore())
         let model = AppModel(store: store, defaults: defaults)
