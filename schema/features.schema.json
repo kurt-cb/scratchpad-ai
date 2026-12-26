@@ -161,7 +161,7 @@
         "values"
       ],
       "additionalProperties": false,
-      "description": "200 to GET <settings.values>, and to a POST of setting_change: each declared setting's value, by its id. A toggle's is a boolean, a choice's one of its choices' values, a number's a number.",
+      "description": "200 to GET <settings.values>, and to a POST of setting_change: each declared setting's value, by its id. A toggle's is a boolean, a choice's one of its choices' values, a number's a number. notes says what a person should know of a setting now.",
       "properties": {
         "ok": {
           "const": true
@@ -179,6 +179,19 @@
               "number"
             ]
           }
+        },
+        "notes": {
+          "type": "object",
+          "maxProperties": 8,
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9-]{0,23}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "description": "At most one note for each setting, by its id: plain words about it as it stands now, such as that a change takes effect after a restart. The app shows it under that setting until an answer has none, and gives it no meaning of its own."
         }
       }
     },

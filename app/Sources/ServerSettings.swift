@@ -38,6 +38,8 @@ enum SettingValue: Equatable {
 @MainActor
 final class ServerSettings: ObservableObject {
     @Published private(set) var values: [String: SettingValue] = [:]
+    /// The server's own words about a setting as it stands now, by setting id, shown under it.
+    @Published private(set) var notes: [String: String] = [:]
     @Published private(set) var words: ViewerError?
     /// The setting being set now, if any.
     @Published private(set) var setting: String?
@@ -89,6 +91,7 @@ final class ServerSettings: ObservableObject {
             let (status, data) = try await ask()
             guard status == 200 else { throw ViewerError.refusal(data, status: status) }
             values = try ServerSettings.values(data)
+            notes = ServerSettings.notes(data)
             answered = true
             words = nil
         } catch let e as ViewerError {
@@ -117,6 +120,13 @@ final class ServerSettings: ObservableObject {
             }
         }
         return out
+    }
+
+    /// The notes in a server's answer, by setting id: none when it has none, and never one with no words.
+    static func notes(_ data: Data) -> [String: String] {
+        let doc = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let listed = doc?["notes"] as? [String: Any] ?? [:]
+        return listed.compactMapValues { $0 as? String }.filter { !$0.value.isEmpty }
     }
 }
 

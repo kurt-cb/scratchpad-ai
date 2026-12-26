@@ -389,6 +389,9 @@ A page checks `bridge` and `does`, never the app's version.
     only. The first that presents the pinned key is the server.
 - **`settings.values`:** `GET` gives `settings_values`, each declared setting's value by its id. A
   `POST` of `setting_change` sets one, and is answered with the values, or refused in words.
+  - An answer may hold `notes`: for a setting's id, plain words about it as it stands now, such as
+    that a change takes effect after a restart. The app shows them under that setting until an
+    answer has none for it, and gives them no meaning of its own.
 - **`update.path`:** `update_answer`, the app release the server carries.
   - The app installs it only when its `code` is higher than its own, and only after checking the
     size and the `sha256`.

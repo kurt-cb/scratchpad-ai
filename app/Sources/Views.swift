@@ -575,6 +575,9 @@ struct ServerSettingsSection: View {
                         if let help = item.help {
                             Text(help).font(.caption).foregroundStyle(.secondary)
                         }
+                        if let note = settings.notes[item.id] {
+                            Text(note).font(.callout).accessibilityIdentifier("note-\(item.id)")
+                        }
                     }
                 }
                 if let said = settings.words {

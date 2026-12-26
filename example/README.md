@@ -46,7 +46,8 @@ key.
     lasts" (a choice of 5, 15, 30 or 60 minutes) and "Wrong codes that end a code" (a number from 1
     to 10, 5 at first). The app reads and sets their values at
     `/viewer/settings` with the device's token, and a value it can't take is refused in words. The
-    values are kept in its state folder.
+    values are kept in its state folder. With wrong codes set to 1, its answers hold a note, which
+    the app shows under that setting.
   - About: its version, and the users its config lists.
 - **The agent channel,** a long poll at `/viewer/channel`. Its agent can show a page on the device
   (`show`) or say a line there (`play`).

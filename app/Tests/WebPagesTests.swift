@@ -417,6 +417,15 @@ final class WebPagesTests: XCTestCase {
         XCTAssertEqual(settings.values["code-life"], first)
         XCTAssertNil(settings.words?.words, "the next answer clears the refusal")
 
+        XCTAssertEqual(settings.notes, [:], "the server has no note yet")
+        await settings.set("code-tries", to: .number(1))
+        XCTAssertNotNil(settings.notes["code-tries"]?.range(of: "single typing mistake"), "the server's note is kept")
+        await settings.set("code-tries", to: .number(11))
+        XCTAssertNotNil(settings.words, "a refusal")
+        XCTAssertNotNil(settings.notes["code-tries"], "a refusal leaves the note as it was")
+        await settings.set("code-tries", to: .number(5))
+        XCTAssertEqual(settings.notes, [:], "the next answer without a note ends it")
+
         let stranger = ServerSettings(pairing: paired, token: nil, values: path)
         await stranger.read()
         XCTAssertNotNil(stranger.words?.words.range(of: "token"))
@@ -426,6 +435,9 @@ final class WebPagesTests: XCTestCase {
     func testAValueIsABooleanAStringOrANumberAndNothingElse() throws {
         let values = try ServerSettings.values(Data(#"{"ok": true, "values": {"a": true, "b": "15", "c": 1, "d": [1], "e": 2.5}}"#.utf8))
         XCTAssertEqual(values, ["a": .on(true), "b": .choice("15"), "c": .number(1), "e": .number(2.5)])
+        XCTAssertEqual(ServerSettings.notes(Data(#"{"ok": true, "values": {}, "notes": {"a": "Words.", "b": 1, "c": ""}}"#.utf8)),
+                       ["a": "Words."])
+        XCTAssertEqual(ServerSettings.notes(Data(#"{"ok": true, "values": {}}"#.utf8)), [:])
         XCTAssertEqual(SettingValue.number(3).json as? Double, 3)
         XCTAssertThrowsError(try ServerSettings.values(Data(#"{"ok": true}"#.utf8)))
         XCTAssertEqual(AppInfo.licence, "Apache License 2.0")
