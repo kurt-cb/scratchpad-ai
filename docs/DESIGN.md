@@ -303,6 +303,12 @@ Bearer.
 | `reload` | `button`? | loads that page again, or every page | |
 | `profile` | | asks for the profile again, and applies it, as section 2's `revision` says | |
 
+**`screenshot`:**
+- The picture is of the server's page alone, never of the app's own screens. With one of those open
+  over the page, or the app in the background, it's answered `ok: false`, with why.
+- The JPEG is at most 700 KB, so its event is posted in under 1 MiB. The app lowers its quality, then
+  its size, to fit.
+
 **`play`:**
 - The server decides, line by line and device by device, whether a line is an `alarm`, and whether
   the speaker switch may keep it from playing (`silenceable`). The app keeps no alarm rules of its

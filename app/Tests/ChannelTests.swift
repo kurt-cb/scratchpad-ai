@@ -190,6 +190,56 @@ final class ChannelTests: XCTestCase {
     }
 }
 
+/// The channel's `screenshot`, and the picture it makes.
+///
+/// References: docs/DESIGN.md, section 3
+final class ScreenshotTests: XCTestCase {
+    @MainActor
+    func testAScreenshotThatCantBeTakenIsRefusedInWords() async {
+        let closed = "This pairing's pages are closed."
+        let side = "The screenshot's max_px isn't a whole number from 256 to 2048."
+        let background = "The app is in the background, so it shows nothing now."
+        let cases: [([String: Any], Bool, String)] = [
+            ([:], true, closed), (["max_px": 256], true, closed), (["max_px": 2048], true, closed),
+            (["max_px": 255], true, side), (["max_px": 2049], true, side), (["max_px": "big"], true, side),
+            ([:], false, background),
+        ]
+        for (args, inFront, said) in cases {
+            let doer = AppModel.screenshotDoer(host: { nil }, inFront: { inFront }, covered: { false })
+            let outcome = await doer(ChannelCommand(seq: 1, id: "c1", cmd: "screenshot", args: args))
+            guard case let .refused(words, _) = outcome else { return XCTFail("\(args) is done") }
+            XCTAssertEqual(words, said, "\(args)")
+        }
+    }
+
+    /// A picture of coloured noise, which a JPEG can't make small.
+    private func noise(_ width: Int, _ height: Int) throws -> UIImage {
+        var random = SystemRandomNumberGenerator()
+        let bytes = Data((0..<width * height * 4).map { _ in UInt8.random(in: 0...255, using: &random) })
+        let provider = try XCTUnwrap(CGDataProvider(data: bytes as CFData))
+        let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                            space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        return UIImage(cgImage: try XCTUnwrap(image))
+    }
+
+    func testAPictureIsNoLargerThanAskedAndFitsItsBytes() throws {
+        let picture = try noise(1000, 500)
+        let asked = try XCTUnwrap(Screenshot.encode(picture, side: 600))
+        XCTAssertEqual([asked.width, asked.height], [600, 300])
+        XCTAssertEqual(asked.jpeg.prefix(3), Data([0xFF, 0xD8, 0xFF]), "a JPEG")
+        let small = try XCTUnwrap(Screenshot.encode(picture, side: 2048))
+        XCTAssertEqual([small.width, small.height], [1000, 500], "never made larger than it is")
+
+        let tight = small.jpeg.count / 4
+        let fitted = try XCTUnwrap(Screenshot.encode(picture, side: 2048, maxBytes: tight))
+        XCTAssertLessThanOrEqual(fitted.jpeg.count, tight)
+        XCTAssertLessThan(fitted.width, 1000, "made smaller to fit")
+        XCTAssertNil(Screenshot.encode(picture, side: 2048, maxBytes: 100), "one that can't fit isn't given")
+    }
+}
+
 /// A server's channel, answering each poll in turn; once they're used, every poll is a 401.
 private final class FakeServer: ChannelTransport {
     private var polls: [Result<[String: Any], Error>]

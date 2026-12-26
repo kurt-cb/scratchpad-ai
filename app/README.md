@@ -62,6 +62,10 @@ needed to change it.
     answers with the button and the path shown.
   - `reload` loads a page button's page again where it is, past any cached copy, or with no button,
     every page loaded. A page not loaded yet loads when it's first shown.
+  - `screenshot`, when its profile has `screenshot`, gives the page shown as a JPEG, with its button
+    and path. The bar and the app's own sheets are never in it: with Settings or the pairing screen
+    open, or the app in the background, it's refused in words. A picture over 700 KB is given in a
+    lower quality, then smaller.
   - `profile` asks the server again, as at a start, and takes its newer profile. One asking waits
     for the one before, so a newer profile is taken once.
 - **Plays the server's lines,** when its profile has `channel` and `voice`: the channel's `play`
@@ -102,7 +106,8 @@ needed to change it.
   - If WebKit can't compile those rules, no page opens, and the app says why.
 
 **Not yet:**
-- the channel's `overlay`, `view`, `note`, `screenshot` and `capture`, and photos asked for;
+- the channel's `overlay`, `view`, `note` and `capture`, the pages' own `screenshot()`,
+  and photos asked for;
 - the page bridge, so the pages hear the mic's mode, and open mic with it;
 - looking for a paired server by Bonjour again when its address changes;
 - removing a forgotten pairing's web data store at once while another pairing's page loads. WebKit

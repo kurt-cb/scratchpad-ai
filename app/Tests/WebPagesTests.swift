@@ -327,6 +327,45 @@ final class WebPagesTests: XCTestCase {
         pages.close()
     }
 
+    func testAScreenshotIsTheShownPageAloneWithItsButtonAndPath() async throws {
+        let (paired, token) = try await pairedWithExample()
+        let pages = try host(paired, token: token)
+        await pages.prepared()
+        let doer = AppModel.screenshotDoer(host: { pages }, inFront: { true }, covered: { false })
+        let home = try XCTUnwrap(pages.view("home"))
+        let unseen = await doer(ChannelCommand(seq: 1, id: "c1", cmd: "screenshot", args: [:]))
+        guard case .refused("No page is shown yet.", _) = unseen else { return XCTFail("a page with no size is pictured") }
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        home.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        window.rootViewController?.view.addSubview(home)
+        _ = try pages.show("home", path: "/about").get()
+        try await until("Home went to /about") { home.url?.path == "/about" && pages.loaded.contains("home") }
+        _ = try await home.evaluateJavaScript(
+            "document.documentElement.style.background = '#ff0000'; document.body.style.display = 'none'; true")
+
+        let taken = await doer(ChannelCommand(seq: 2, id: "c2", cmd: "screenshot", args: ["max_px": 400]))
+        guard case let .done(given) = taken, let data = given else { return XCTFail("no picture: \(taken)") }
+        XCTAssertEqual(data["button"] as? String, "home")
+        XCTAssertEqual(data["url"] as? String, "/about", "where the page is, not its button's path")
+        XCTAssertEqual([data["width"] as? Int, data["height"] as? Int], [400, 300], "the page's own shape")
+        let jpeg = try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(data["image"] as? String)))
+        let picture = try XCTUnwrap(UIImage(data: jpeg)?.cgImage)
+        XCTAssertEqual([picture.width, picture.height], [400, 300])
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let context = try XCTUnwrap(CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                              space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.draw(picture, in: CGRect(x: -200, y: -150, width: 400, height: 300))
+        XCTAssertGreaterThan(pixel[0], 200, "the page as it's drawn: \(pixel)")
+        XCTAssertLessThan(pixel[1], 60, "the page as it's drawn: \(pixel)")
+        window.isHidden = true
+        pages.close()
+    }
+
     func testBackInTheForegroundTheOpenPagesTakeTheServersNewerProfile() async throws {
         let (paired, token) = try await pairedWithExample()
         var older = paired

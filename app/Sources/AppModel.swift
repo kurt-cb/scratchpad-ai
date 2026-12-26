@@ -175,10 +175,7 @@ final class AppModel: ObservableObject {
     /// What the open pairing shows now, as the channel's `state` event.
     func shownState() -> [String: Any]? {
         guard let host = openHost else { return nil }
-        let button = host.profile.pages.first(where: { $0.id == host.shown })
-        var url = button?.path ?? "/"
-        if let loaded = host.view(host.shown)?.url?.path, loaded.hasPrefix("/") { url = loaded }
-        return Channel.state(button: host.shown, url: url,
+        return Channel.state(button: host.shown, url: host.path(of: host.shown),
                              foreground: UIApplication.shared.applicationState != .background,
                              mic: micMode(host.pairing.id, profile: host.profile),
                              speakerOn: host.profile.features.voice != nil ? speakerOn(host.pairing.id) : nil)
@@ -199,16 +196,24 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// The channel, for a profile that has it: the page commands, and the voice's when the profile
-    /// has the voice too.
+    /// The channel, for a profile that has it: the page commands, and the screenshot's and the
+    /// voice's when the profile has those too.
     private func startChannel(_ pairing: Pairing, profile: Profile, token: String) {
         guard let feature = profile.features.channel else { return }
-        var doers = AppModel.pageDoers(host: { [weak self] in
+        let host: @MainActor () -> PageHost? = { [weak self] in
             self?.openHost?.pairing.id == pairing.id ? self?.openHost : nil
-        }, asked: { [weak self] in
+        }
+        var doers = AppModel.pageDoers(host: host, asked: { [weak self] in
             guard let self else { return .words("This pairing's pages are closed.", fix: nil) }
             return await self.refresh(pairing, token: token)
         }, shownChanged: { [weak self] in self?.tellState() })
+        if profile.features.screenshot != nil {
+            doers["screenshot"] = AppModel.screenshotDoer(host: host, inFront: {
+                UIApplication.shared.applicationState != .background
+            }, covered: { [weak self] in
+                self?.settingsSheet == true || self?.pairingSheet == true
+            })
+        }
         if profile.features.voice != nil {
             let client = client
             let voice = VoicePlayer(fetch: { sound in
@@ -266,6 +271,34 @@ final class AppModel: ObservableObject {
                 return .done(nil)
             },
         ]
+    }
+
+    /// The channel's `screenshot`: the shown page alone. An app in the background shows nothing, and
+    /// one with its own screen open over the page shows that, which no server is given a picture of.
+    static func screenshotDoer(host: @escaping @MainActor () -> PageHost?,
+                               inFront: @escaping @MainActor () -> Bool,
+                               covered: @escaping @MainActor () -> Bool) -> Channel.Doer {
+        { c in
+            var side = Screenshot.defaultSide
+            if let asked = c.args["max_px"] {
+                guard let asked = asked as? Int, Screenshot.sides.contains(asked) else {
+                    return .refused("The screenshot's max_px isn't a whole number from \(Screenshot.sides.lowerBound) "
+                                    + "to \(Screenshot.sides.upperBound).", fix: nil)
+                }
+                side = asked
+            }
+            guard inFront() else {
+                return .refused("The app is in the background, so it shows nothing now.", fix: "Open the app on the device.")
+            }
+            guard let pages = host() else { return .refused("This pairing's pages are closed.", fix: nil) }
+            guard !covered() else {
+                return .refused("The app's own screen is open over the page.", fix: "Close it on the device.")
+            }
+            switch await pages.screenshot(side: side) {
+            case let .success(shot): return .done(shot.data)
+            case let .failure(e): return .refused(e.words, fix: e.fix)
+            }
+        }
     }
 
     // -- the talk path -----------------------------------------------------------------------------

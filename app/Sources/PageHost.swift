@@ -215,6 +215,12 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         views[id]
     }
 
+    /// Where a page button's page is now: the path loaded, or the button's own before it's loaded.
+    func path(of id: String) -> String {
+        if let now = views[id]?.url?.path, now.hasPrefix("/") { return now }
+        return profile.pages.first(where: { $0.id == id })?.path ?? "/"
+    }
+
     /// Take the pages down: stop them, take them out of the window and let them go, so the web
     /// data store is no longer in use.
     func close() {
