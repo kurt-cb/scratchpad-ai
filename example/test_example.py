@@ -313,6 +313,9 @@ class ExampleServerTest(unittest.TestCase):
                 change = {"id": "code-life", "value": "15"}
                 check("features.schema.json#/$defs/setting_change", change)
                 check("features.schema.json#/$defs/settings_values", app.post_json(server.SETTINGS_PATH, change).json())
+                noted = app.post_json(server.SETTINGS_PATH, {"id": "code-tries", "value": 1}).json()
+                self.assertIn("notes", noted)
+                check("features.schema.json#/$defs/settings_values", noted)
                 check("pairing.schema.json#/$defs/refusal",
                       app.post_json(server.SETTINGS_PATH, {"id": "code-life", "value": "7"}).json())
                 check("pairing.schema.json#/$defs/refusal", client.App(HOST, usual.port).pair("000000").json())
@@ -927,6 +930,14 @@ class SettingsAndAboutTest(unittest.TestCase):
         self.assertEqual(first.status, 403)
         self.assertIn("After 2 wrong codes the code ends: 1 try left.", first.json()["error"])
         self.assertEqual(stranger.pair("000000").status, 410, "the second wrong code ends it")
+
+    def test_a_setting_has_a_note_only_while_it_needs_one(self):
+        self.assertNotIn("notes", self.values().json())
+        noted = {"code-tries": server.ONE_TRY}
+        self.assertEqual(self.change({"id": "code-tries", "value": 1}).json()["notes"], noted)
+        self.assertEqual(self.values().json()["notes"], noted, "read again, it's still there")
+        self.assertEqual(self.change({"id": "code-life", "value": "15"}).json()["notes"], noted)
+        self.assertNotIn("notes", self.change({"id": "code-tries", "value": 5}).json())
 
     def test_home_shows_whose_it_is_only_while_the_setting_is_on(self):
         cookie = {"Cookie": f"{server.DEVICE_COOKIE}={self.app.token}"}

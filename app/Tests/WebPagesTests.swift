@@ -417,15 +417,72 @@ final class WebPagesTests: XCTestCase {
         XCTAssertEqual(settings.values["code-life"], first)
         XCTAssertNil(settings.words?.words, "the next answer clears the refusal")
 
+        XCTAssertEqual(settings.notes, [:], "the server has no note yet")
+        await settings.set("code-tries", to: .number(1))
+        XCTAssertNotNil(settings.notes["code-tries"]?.range(of: "single typing mistake"), "the server's note is kept")
+        await settings.set("code-tries", to: .number(11))
+        XCTAssertNotNil(settings.words, "a refusal")
+        XCTAssertNotNil(settings.notes["code-tries"], "a refusal leaves the note as it was")
+        await settings.set("code-tries", to: .number(5))
+        XCTAssertEqual(settings.notes, [:], "the next answer without a note ends it")
+
         let stranger = ServerSettings(pairing: paired, token: nil, values: path)
         await stranger.read()
         XCTAssertNotNil(stranger.words?.words.range(of: "token"))
         XCTAssertFalse(stranger.canChange, "values never read can't be changed")
     }
 
+    func testAChangeWithNoAnswerReadsTheValuesAgain() async {
+        /// The server's values, whether it makes a change, and what comes of one instead of its answer.
+        var kept = 5.0, makes = true, reads = true
+        var comes: () throws -> (Int, Data) = { throw ViewerError.unsure("The server didn't answer.", fix: nil) }
+        var asked: [String] = []
+        let settings = ServerSettings(token: "EXAMPLE-token") { change in
+            asked.append(change == nil ? "read" : "set")
+            if let change {
+                if makes { kept = change["value"] as? Double ?? -1 }
+                return try comes()
+            }
+            guard reads else { throw ViewerError.words("The server isn't there.", fix: nil) }
+            return (200, Data(#"{"ok": true, "values": {"tries": \#(kept)}}"#.utf8))
+        }
+        await settings.read()
+        await settings.set("tries", to: .number(4))
+        XCTAssertEqual(asked, ["read", "set", "read"])
+        XCTAssertEqual(settings.values["tries"], .number(4))
+        XCTAssertNil(settings.words, "the values show the change made")
+
+        makes = false
+        await settings.set("tries", to: .number(3))
+        XCTAssertEqual(settings.values["tries"], .number(4), "the server's value, read again")
+        XCTAssertEqual(settings.words?.words, "The server didn't answer.", "a change not made is still said")
+
+        makes = true
+        comes = { (200, Data("not the contract's".utf8)) }
+        await settings.set("tries", to: .number(2))
+        XCTAssertEqual(settings.values["tries"], .number(2), "an answer the app can't read is no answer")
+        XCTAssertNil(settings.words)
+
+        comes = { (502, Data(#"{"ok": false, "error": "Nothing behind it answered."}"#.utf8)) }
+        reads = false
+        await settings.set("tries", to: .number(1))
+        XCTAssertEqual(settings.values["tries"], .number(2), "with no values read, they stay as they were")
+        XCTAssertEqual(settings.words?.words, "Nothing behind it answered.", "the change's own words")
+        XCTAssertTrue(settings.canChange)
+
+        asked = []
+        comes = { (400, Data(#"{"ok": false, "error": "Not that."}"#.utf8)) }
+        await settings.set("tries", to: .number(9))
+        XCTAssertEqual(asked, ["set"], "a refusal is an answer, so nothing is read again")
+        XCTAssertEqual(settings.words?.words, "Not that.")
+    }
+
     func testAValueIsABooleanAStringOrANumberAndNothingElse() throws {
         let values = try ServerSettings.values(Data(#"{"ok": true, "values": {"a": true, "b": "15", "c": 1, "d": [1], "e": 2.5}}"#.utf8))
         XCTAssertEqual(values, ["a": .on(true), "b": .choice("15"), "c": .number(1), "e": .number(2.5)])
+        XCTAssertEqual(ServerSettings.notes(Data(#"{"ok": true, "values": {}, "notes": {"a": "Words.", "b": 1, "c": ""}}"#.utf8)),
+                       ["a": "Words."])
+        XCTAssertEqual(ServerSettings.notes(Data(#"{"ok": true, "values": {}}"#.utf8)), [:])
         XCTAssertEqual(SettingValue.number(3).json as? Double, 3)
         XCTAssertThrowsError(try ServerSettings.values(Data(#"{"ok": true}"#.utf8)))
         XCTAssertEqual(AppInfo.licence, "Apache License 2.0")

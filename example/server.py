@@ -100,6 +100,7 @@ SETTINGS = [
      "min": 1, "max": 10, "step": 1, "unit": "tries",
      "help": "After this many wrong codes, the code shown is ended."},
 ]
+ONE_TRY = "With 1, a single typing mistake ends the code."
 USER_NAME = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 ICON_TYPES = {".png": "image/png", ".svg": "image/svg+xml"}
 TURN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -1025,10 +1026,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, "device": self._device()})
         if get and path == SETTINGS_PATH:
             self._device()
-            return self._json(200, {"ok": True, "values": ex.settings.values()})
+            return self._json(200, settings_answer(ex.settings.values()))
         if self.command == "POST" and path == SETTINGS_PATH:
             self._device()
-            return self._json(200, {"ok": True, "values": ex.set_setting(self._json_body())})
+            return self._json(200, settings_answer(ex.set_setting(self._json_body())))
         if get and path == f"{WELL_KNOWN}/profile":
             self._device()
             profile = ex.profile_for(self._device())
@@ -1216,6 +1217,14 @@ class Settings:
             tmp.write_text(json.dumps(self._values, indent=1))
             tmp.replace(self._file)
             return dict(self._values)
+
+
+def settings_answer(values: dict) -> dict:
+    """The settings' values as the app is answered, with a note under a setting that needs one now."""
+    answer = {"ok": True, "values": values}
+    if values["code-tries"] == 1:
+        answer["notes"] = {"code-tries": ONE_TRY}
+    return answer
 
 
 def _refused(setting: dict, value: object) -> str | None:
