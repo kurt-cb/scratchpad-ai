@@ -270,6 +270,11 @@ struct ServerView: View {
             }
             bar
         }
+        .overlay {
+            if let capture = model.capturing {
+                CaptureView(capture: capture, server: host.pairing.name)
+            }
+        }
         .sheet(isPresented: $model.settingsSheet, onDismiss: { model.settingsGone() }) {
             SettingsView(model: model, store: model.store, stopped: model.stopped, host: host)
         }

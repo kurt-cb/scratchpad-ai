@@ -24,6 +24,8 @@ final class AppModel: ObservableObject {
     @Published var words: ViewerError?
     @Published var pairingSheet = false
     @Published var settingsSheet = false
+    /// The photo the open pairing's server is asking the person for now.
+    @Published private(set) var capturing: Capture?
 
     /// Said once the pairing sheet has gone: an alert isn't shown while a sheet is going away.
     private var afterPairingSheet: ViewerError?
@@ -196,8 +198,8 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// The channel, for a profile that has it: the page commands, and the screenshot's and the
-    /// voice's when the profile has those too.
+    /// The channel, for a profile that has it: the page commands, and the screenshot's, the
+    /// photo's and the voice's when the profile has those too.
     private func startChannel(_ pairing: Pairing, profile: Profile, token: String) {
         guard let feature = profile.features.channel else { return }
         let host: @MainActor () -> PageHost? = { [weak self] in
@@ -209,11 +211,24 @@ final class AppModel: ObservableObject {
         }, shownChanged: { [weak self] in self?.tellState() })
         let inFront: @MainActor () -> Bool = { UIApplication.shared.applicationState != .background }
         let covered: @MainActor () -> Bool = { [weak self] in
-            self?.settingsSheet == true || self?.pairingSheet == true
+            self?.settingsSheet == true || self?.pairingSheet == true || self?.capturing != nil
         }
         doers["note"] = AppModel.noteDoer(host: host, inFront: inFront, covered: covered)
         if profile.features.screenshot != nil {
             doers["screenshot"] = AppModel.screenshotDoer(host: host, inFront: inFront, covered: covered)
+        }
+        if let feature = profile.features.capture {
+            let send = Capture.sender(client, pairing, token: token, upload: feature.upload)
+            let most = (feature.maxMb ?? Capture.defaultMb) * 1_000_000
+            doers["capture"] = AppModel.captureDoer(host: host, inFront: inFront, covered: covered,
+                                                    camera: { Camera.unavailable() },
+                                                    asking: { [weak self] in self?.capturing != nil }) { [weak self] prompt, caption in
+                let capture = Capture(prompt: prompt, caption: caption, maxBytes: most, send: send)
+                self?.capturing = capture
+                let outcome = await capture.answered()
+                if self?.capturing === capture { self?.capturing = nil }
+                return outcome
+            }
         }
         if profile.features.voice != nil {
             let client = client
@@ -321,6 +336,31 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The channel's `capture`: the person is asked, one asking at a time, over a page they can see
+    /// and only where there's a camera. `ask` shows the prompt, and waits for what it comes to.
+    static func captureDoer(host: @escaping @MainActor () -> PageHost?,
+                            inFront: @escaping @MainActor () -> Bool,
+                            covered: @escaping @MainActor () -> Bool,
+                            camera: @escaping @MainActor () -> ViewerError?,
+                            asking: @escaping @MainActor () -> Bool,
+                            ask: @escaping @MainActor (String, String?) async -> ChannelOutcome) -> Channel.Doer {
+        { c in
+            switch Capture.read(c.args) {
+            case let .failure(e):
+                return .refused(e.words, fix: e.fix)
+            case let .success(asked):
+                guard !asking() else {
+                    return .refused("The person is already being asked for a photo.", fix: "Wait for that one.")
+                }
+                if case let .failure(e) = seen(host: host, inFront: inFront, covered: covered) {
+                    return .refused(e.words, fix: e.fix)
+                }
+                if let e = camera() { return .refused(e.words, fix: e.fix) }
+                return await ask(asked.prompt, asked.caption)
+            }
+        }
+    }
+
     /// The open pairing's pages, when the person can see them now, or why not.
     private static func seen(host: @MainActor () -> PageHost?, inFront: @MainActor () -> Bool,
                              covered: @MainActor () -> Bool) -> Result<PageHost, ViewerError> {
@@ -418,6 +458,8 @@ final class AppModel: ObservableObject {
         channel = nil
         voice?.stop()
         voice = nil
+        capturing?.close()
+        capturing = nil
         openHost?.close()
         openHost = nil
         settingsSheet = false

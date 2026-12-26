@@ -297,7 +297,7 @@ Bearer.
 | `close_view` | | closes it | |
 | `note` | `text`, `seconds`? | a short note over what's shown; a new one replaces the one before | |
 | `screenshot` | `max_px`? | what the app shows now, without its bar | `screenshot_data`: a JPEG, in base64 |
-| `capture` | `prompt`, `caption`? | the prompt, with the camera and Cancel; the person's photo goes to `capture.upload` | `capture_data`: the upload's answer |
+| `capture` | `prompt`, `caption`? | the prompt, with the camera and Cancel; the person's photo goes to `capture.upload` | `capture_data`: the upload's answer, or null and why |
 | `play` | `audio`, `text`?, `urgency`, `alarm`, `silenceable`, `line`? | plays the line (below) | `play_data`: `played`, `muted` or `failed`, with why |
 | `stop_audio` | | stops what's playing | |
 | `reload` | `button`? | loads that page again, or every page | |
@@ -312,6 +312,13 @@ Bearer.
 **`note`:**
 - It's answered `ok: true` once it's over the page. With one of the app's own screens open over the
   page, or the app in the background, it isn't shown, and it's answered `ok: false`, with why.
+
+**`capture`:**
+- Only the person opens the camera and presses its shutter. The app asks for one photo at a time.
+- Cancel is an answer: `ok: true`, with `photo` null and `why`. `ok: false` is for what couldn't be
+  done: no camera, the person couldn't see the prompt, or a photo the server didn't take.
+- A person takes longer than other commands do. A server that stops waiting keeps a photo that
+  comes later all the same, since it arrives at `upload`.
 
 **`play`:**
 - The server decides, line by line and device by device, whether a line is an `alarm`, and whether

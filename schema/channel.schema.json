@@ -861,11 +861,29 @@
         "photo"
       ],
       "additionalProperties": false,
-      "description": "A capture result's data: the upload path's own answer for the photo.",
+      "description": "A capture result's data: the upload path's own answer for the photo, or null when the person said no, and why.",
       "properties": {
         "photo": {
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "why": {
+          "$ref": "#/$defs/words"
         }
+      },
+      "if": {
+        "properties": {
+          "photo": {
+            "const": null
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "why"
+        ]
       }
     }
   }

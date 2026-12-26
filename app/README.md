@@ -69,6 +69,12 @@ needed to change it.
   - `note` shows a short text over the bottom of the page, until it's tapped, its seconds are over or
     another takes its place. It's refused in words when the person couldn't see it: with Settings or
     the pairing screen open, or the app in the background.
+  - `capture`, when its profile has `capture`, shows the server's words over the page, with Open the
+    camera and Cancel. Only the person opens the camera and presses its shutter. The photo they keep
+    is sent as a JPEG, through the key, to the profile's `upload`, and the result carries that
+    answer. One that couldn't be sent is said, and can be sent again.
+    - It's refused in words while another asking is open, where `note` would be, and on a device
+      with no camera or with the camera not allowed.
   - `profile` asks the server again, as at a start, and takes its newer profile. One asking waits
     for the one before, so a newer profile is taken once.
 - **Plays the server's lines,** when its profile has `channel` and `voice`: the channel's `play`
@@ -109,8 +115,7 @@ needed to change it.
   - If WebKit can't compile those rules, no page opens, and the app says why.
 
 **Not yet:**
-- the channel's `overlay`, `view` and `capture`, the pages' own `screenshot()`,
-  and photos asked for;
+- the channel's `overlay` and `view`, and the pages' own `screenshot()`;
 - the page bridge, so the pages hear the mic's mode, and open mic with it;
 - looking for a paired server by Bonjour again when its address changes;
 - removing a forgotten pairing's web data store at once while another pairing's page loads. WebKit

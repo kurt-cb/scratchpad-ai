@@ -49,7 +49,9 @@ struct PairingClient {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: json)
         } else if let body {
-            request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            if request.value(forHTTPHeaderField: "Content-Type") == nil {
+                request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            }
             request.httpBody = body
         }
         let delegate = PinnedDelegate(pin: pin)

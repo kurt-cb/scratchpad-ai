@@ -94,6 +94,33 @@ final class AppModelTests: XCTestCase {
         await model.settled()
     }
 
+    func testAProfileWithTheCaptureListsItAndRefusesItWithSettingsOpen() async throws {
+        let defaults = freshDefaults()
+        let store = PairingStore(defaults: defaults, secrets: MemoryStore())
+        let channel = Listening(first: ["seq": 1, "id": "c1", "cmd": "capture", "args": ["prompt": "Show me the label."]])
+        let model = AppModel(store: store, defaults: defaults, asks: false,
+                             asker: Answers(profile: newer, revision: "r2"),
+                             channelTransport: { _, _, _ in channel })
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(older.utf8)) as? [String: Any])
+        var features = try XCTUnwrap(object["features"] as? [String: Any])
+        features["capture"] = ["upload": "/pictures"]
+        object["features"] = features
+        let profile = String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+        let kept = try store.add(pairing(profile), token: Self.token).pairing
+        model.open(kept.id)
+        model.settingsSheet = true
+
+        try await until("the capture answered") { await channel.result != nil }
+        let hello = await channel.events.first
+        XCTAssertEqual(hello?["does"] as? [String], ["capture", "note", "profile", "reload", "show"])
+        let result = await channel.result
+        XCTAssertEqual(result?["ok"] as? Bool, false)
+        XCTAssertEqual(result?["error"] as? String, "The app's own screen is open over the page.")
+        XCTAssertNil(model.capturing, "nobody was asked")
+        model.forget(kept.id)
+        await model.settled()
+    }
+
     func testAProfileWithTheScreenshotListsItAndRefusesItWithSettingsOpen() async throws {
         let defaults = freshDefaults()
         let store = PairingStore(defaults: defaults, secrets: MemoryStore())

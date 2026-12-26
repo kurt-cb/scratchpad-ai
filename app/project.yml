@@ -34,7 +34,7 @@ targets:
         NSLocalNetworkUsageDescription: This app reaches the servers you pair it with on your network.
         NSBonjourServices:
           - _viewer._tcp
-        NSCameraUsageDescription: The camera reads a server's pairing code from its screen.
+        NSCameraUsageDescription: The camera reads a server's pairing code from its screen, and takes a photo when you answer a server that asks for one.
         NSMicrophoneUsageDescription: While you hold a talk button, the mic sends what you say to the server you paired with.
         # A server is trusted by the key pinned at pairing, never by an authority or the name on its
         # certificate, so the system's transport rules are off. The app refuses plain http itself.
