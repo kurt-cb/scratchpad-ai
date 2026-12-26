@@ -159,6 +159,9 @@ struct Profile: Decodable, Equatable {
         var finder: Finder?
         var update: AtPath?
 
+        /// Whether the app plays the server's lines: they come on the channel.
+        var playsVoice: Bool { channel != nil && voice != nil }
+
         /// Every path the features name.
         var paths: [String] {
             [channel?.path, talk?.path, capture?.upload, screenshot?.reportPath, blockedLog?.path,

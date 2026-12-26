@@ -102,6 +102,36 @@ final class WebPagesTests: XCTestCase {
         XCTAssertNotNil(pages.words?.words.range(of: "can't be shown"), pages.words?.words ?? "nothing said")
     }
 
+    // -- the page bridge ------------------------------------------------------------------------------
+
+    func testTheServersPageHasTheBridgeAndIsStoppedFromGoingToAnotherServer() async throws {
+        let (first, token) = try await pairedWithExample()
+        var paired = first
+        paired.profileJSON = try changed(paired) { object, _ in
+            var features = object["features"] as? [String: Any] ?? [:]
+            features["bridge"] = ["alias": "ExampleShell"]
+            object["features"] = features
+        }
+        let pages = try host(paired, token: token)
+        await pages.prepared()
+        try await until("Home loaded") { pages.loaded.contains("home") }
+        let home = try XCTUnwrap(pages.view("home"))
+        let said = try await home.evaluateJavaScript("document.getElementById('in-app').textContent") as? String
+        XCTAssertEqual(said, "Shown in the app (bridge version 1).", "the page's own script had it")
+        let given = try await home.evaluateJavaScript("""
+            window.Viewer.playsVoice = false;
+            JSON.stringify([Viewer.bridge, Viewer.does, Viewer.playsVoice, window.ExampleShell === window.Viewer])
+            """) as? String
+        XCTAssertEqual(given, #"[1,["voice"],true,true]"#)
+
+        let other = try ExampleServer.numbered(2).address
+        _ = try await home.evaluateJavaScript("window.location.href = '\(other.origin)/'; 1")
+        try await until("the other server stopped") { !pages.stopped.entries.isEmpty }
+        XCTAssertEqual(pages.stopped.entries.first?.url, "\(other.origin)/")
+        XCTAssertEqual(home.url?.path, "/home")
+        pages.close()
+    }
+
     // -- the web data stores -------------------------------------------------------------------------
 
     func testEachPairingsCookieStaysInItsOwnStoreAndForgettingRemovesIt() async throws {

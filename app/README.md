@@ -106,11 +106,18 @@ needed to change it.
     A part the server refuses ends the turn, and the app says why in the server's words.
   - The reply comes back as `play` on the channel.
 - **Shows the mic button,** when its profile has `mic`, with the modes it gives: mute and push to
-  talk. Open mic waits for the page bridge.
+  talk. Open mic waits for the page bridge's `mic`.
   - A tap opens the modes, and Settings has them too. The mode is kept per pairing, starts at the
     profile's `start` the first time, and only the person changes it.
   - The channel's `state` event says the mode, the speaker switch, the page shown and its path,
     after each hello and at most once a second when one changes. No page hears the mode yet.
+- **Gives the server's pages the page bridge,** `window.Viewer`, and under the profile's
+  `bridge.alias` too.
+  - It has `bridge`, `does` and `playsVoice`, which a page can't change. `does` lists `voice`, and
+    `playsVoice` is true, when the profile has `channel` and `voice`. The speaker switch doesn't
+    change them. A member the app doesn't give yet isn't there.
+  - Each frame of the server's has it before its own scripts run. A frame of another origin has none,
+    nor does a sandboxed one or a page reached by a redirect off the server.
 - **Says in words** every refusal a server gives, and every address it stops a page going to.
   - A sub-resource from another server is blocked by a WebKit content rule, which can't report it,
     so it isn't recorded. The server's own, over https or wss, and `about:`, `blob:` and `data:`
@@ -118,8 +125,9 @@ needed to change it.
   - If WebKit can't compile those rules, no page opens, and the app says why.
 
 **Not yet:**
-- the channel's `overlay` and `view`, and the pages' own `screenshot()`;
-- the page bridge, so the pages hear the mic's mode, and open mic with it;
+- the channel's `overlay` and `view`;
+- the page bridge's `mic`, so the pages hear the mic's mode, and open mic with it;
+- the page bridge's `screenshot()` and `uploaded()`;
 - looking for a paired server by Bonjour again when its address changes;
 - removing a forgotten pairing's web data store at once while another pairing's page loads. WebKit
   may keep the store until the next start, which removes it, and the app says so meanwhile.

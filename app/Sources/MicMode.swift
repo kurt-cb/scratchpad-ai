@@ -1,9 +1,8 @@
 import Foundation
 
 /// The mic button's modes this app gives: mute and push to talk. The person chooses one for each
-/// pairing, and no command changes it. The server hears the mode in the channel's `state`; the
-/// pages will hear it through the page bridge, which this app doesn't give yet. Open mic comes
-/// with the bridge.
+/// pairing, and no command changes it. The server hears the mode in the channel's `state`. The page
+/// bridge doesn't tell the pages the mode yet, and open mic waits for that.
 ///
 /// References: docs/DESIGN.md, sections 2 and 3
 enum MicMode: String, CaseIterable {

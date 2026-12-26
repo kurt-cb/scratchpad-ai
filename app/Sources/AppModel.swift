@@ -230,7 +230,7 @@ final class AppModel: ObservableObject {
                 return outcome
             }
         }
-        if profile.features.voice != nil {
+        if profile.features.playsVoice {
             let client = client
             let voice = VoicePlayer(fetch: { sound in
                 let (status, data) = try await client.request(pairing.address, pin: pairing.pin, path: sound, token: token)
