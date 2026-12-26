@@ -5,11 +5,14 @@ enum ViewerError: Error, Equatable {
     case words(String, fix: String?)
     /// A server's own refusal, with its HTTP status.
     case refused(status: Int, words: String, fix: String?)
+    /// No answer the app can read came, so the server may have done what was asked all the same.
+    case unsure(String, fix: String?)
 
     var words: String {
         switch self {
         case let .words(w, _): return w
         case let .refused(_, w, _): return w
+        case let .unsure(w, _): return w
         }
     }
 
@@ -17,6 +20,17 @@ enum ViewerError: Error, Equatable {
         switch self {
         case let .words(_, f): return f
         case let .refused(_, _, f): return f
+        case let .unsure(_, f): return f
+        }
+    }
+
+    /// Whether the server may have done what was asked, though this came of it. A gateway's 502 or 504
+    /// says nothing of the server behind it.
+    var mayBeDone: Bool {
+        switch self {
+        case .unsure: return true
+        case let .refused(status, _, _): return status == 502 || status == 504
+        case .words: return false
         }
     }
 
@@ -47,8 +61,10 @@ enum ViewerError: Error, Equatable {
         switch (error as? URLError)?.code {
         case .cannotFindHost?, .dnsLookupFailed?:
             return .words("No server called \(address.host) was found.", fix: "Check the name on the server's screen.")
-        case .cannotConnectToHost?, .networkConnectionLost?, .timedOut?:
+        case .cannotConnectToHost?:
             return .words("The server at \(address.shown) didn't answer.", fix: local)
+        case .networkConnectionLost?, .timedOut?:
+            return .unsure("The server at \(address.shown) didn't answer.", fix: local)
         case .notConnectedToInternet?:
             return .words("This iPad isn't on a network.", fix: "Join the server's network, then try again.")
         case .secureConnectionFailed?, .serverCertificateUntrusted?, .serverCertificateHasBadDate?,
@@ -56,8 +72,8 @@ enum ViewerError: Error, Equatable {
             return .words("The server at \(address.shown) didn't complete a secure connection.",
                           fix: "Check that the name and port are the server's.")
         default:
-            return .words("The server at \(address.shown) couldn't be reached: \(error.localizedDescription)",
-                          fix: local)
+            return .unsure("The server at \(address.shown) couldn't be reached: \(error.localizedDescription)",
+                           fix: local)
         }
     }
 }

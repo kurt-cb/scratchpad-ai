@@ -29,6 +29,8 @@ final class Capture: ObservableObject {
     let prompt: String
     let caption: String?
     @Published private(set) var phase = Phase.asking
+    /// Whether the server may have kept a photo of this asking's, though no answer said so.
+    @Published private(set) var mayBeKept = false
 
     private let maxBytes: Int
     private let send: Send
@@ -78,7 +80,7 @@ final class Capture: ObservableObject {
                                                           body: jpeg, headers: ["Content-Type": "image/jpeg"])
             guard (200..<300).contains(status) else { throw ViewerError.refusal(data, status: status) }
             guard let answer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-                throw ViewerError.words("The server's answer to the photo isn't the contract's.", fix: nil)
+                throw ViewerError.unsure("The server's answer to the photo isn't the contract's.", fix: nil)
             }
             return answer
         }
@@ -123,15 +125,19 @@ final class Capture: ObservableObject {
                 finish(.done(["photo": answer]))
             } catch {
                 guard outcome == nil else { return }
-                phase = .failed((error as? ViewerError) ?? .words(error.localizedDescription, fix: nil))
+                let e = (error as? ViewerError) ?? .unsure(error.localizedDescription, fix: nil)
+                if e.mayBeDone { mayBeKept = true }
+                phase = .failed(e)
             }
         }
     }
 
-    /// The person pressed Cancel. After a photo that couldn't be sent, that's why there's none.
+    /// The person pressed Cancel. After a photo that couldn't be sent, that's why there's none, or why
+    /// it isn't known whether there's one.
     func cancel() {
         if case let .failed(e) = phase {
-            finish(.refused("The person took a photo, and it couldn't be sent: \(e.words)", fix: e.fix))
+            let came = mayBeKept ? "it isn't known whether the server kept it" : "it couldn't be sent"
+            finish(.refused("The person took a photo, and \(came): \(e.words)", fix: e.fix))
         } else {
             finish(.done(["photo": NSNull(), "why": "The person pressed Cancel."]))
         }
@@ -139,7 +145,9 @@ final class Capture: ObservableObject {
 
     /// The pairing is closing: nobody is asked any more.
     func close() {
-        finish(.refused("This pairing's pages are closed.", fix: nil))
+        let photo = mayBeKept || phase == .sending
+            ? " The person took a photo, and it isn't known whether the server kept it." : ""
+        finish(.refused("This pairing's pages are closed.\(photo)", fix: nil))
     }
 
     private func finish(_ came: ChannelOutcome) {
@@ -171,6 +179,7 @@ struct CaptureView: View {
                 VStack(spacing: 6) {
                     Text(e.words).foregroundStyle(.red)
                     if let fix = e.fix { Text(fix) }
+                    if capture.mayBeKept { Text("The server may have kept the photo all the same.") }
                 }
                 .multilineTextAlignment(.center)
                 if capture.canSendAgain {

@@ -83,6 +83,52 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(refusal(outcome), "The person took a photo, and it couldn't be sent: The server's disk is full.")
     }
 
+    func testAPhotoWithNoAnswerIsSaidAsNotKnownThoughALaterTryIsRefused() async throws {
+        var tries = 0
+        let capture = Capture(prompt: "Show me.", caption: nil, maxBytes: 1_000_000) { _, _ in
+            tries += 1
+            if tries == 1 { throw ViewerError.unsure("The server didn't answer.", fix: nil) }
+            throw ViewerError.refused(status: 507, words: "The server's disk is full.", fix: nil)
+        }
+        capture.took(photo())
+        try await until("no answer is said") { capture.phase == .failed(.unsure("The server didn't answer.", fix: nil)) }
+        XCTAssertTrue(capture.mayBeKept)
+        XCTAssertTrue(capture.canSendAgain)
+        capture.sendIt()
+        try await until("the refusal is said") { capture.phase == .failed(.refused(status: 507, words: "The server's disk is full.", fix: nil)) }
+        capture.cancel()
+        let outcome = await capture.answered()
+        XCTAssertEqual(refusal(outcome), "The person took a photo, and it isn't known whether the server kept it: The server's disk is full.")
+    }
+
+    func testClosingThePagesWhileAPhotoIsSentSaysItIsntKnown() async {
+        let capture = Capture(prompt: "Show me.", caption: nil, maxBytes: 1_000_000) { _, _ in
+            try await Task.sleep(nanoseconds: 60_000_000_000)
+            return [:]
+        }
+        capture.took(photo())
+        XCTAssertEqual(capture.phase, .sending)
+        capture.close()
+        let outcome = await capture.answered()
+        XCTAssertEqual(refusal(outcome), "This pairing's pages are closed. The person took a photo, and it isn't known whether the server kept it.")
+    }
+
+    func testOnlyARequestThatMayHaveArrivedMayBeDone() {
+        let address = ServerAddress(host: "example.org", port: 443)
+        func may(_ code: URLError.Code, presented: String? = "a") -> Bool {
+            ViewerError.unreachable(URLError(code), address: address, presented: presented, pin: "a").mayBeDone
+        }
+        XCTAssertTrue(may(.timedOut))
+        XCTAssertTrue(may(.networkConnectionLost))
+        XCTAssertFalse(may(.cannotFindHost))
+        XCTAssertFalse(may(.cannotConnectToHost))
+        XCTAssertFalse(may(.notConnectedToInternet))
+        XCTAssertFalse(may(.secureConnectionFailed))
+        XCTAssertFalse(may(.timedOut, presented: "b"), "another key's server is sent nothing")
+        XCTAssertTrue(ViewerError.refused(status: 504, words: "", fix: nil).mayBeDone)
+        XCTAssertFalse(ViewerError.refused(status: 507, words: "", fix: nil).mayBeDone)
+    }
+
     func testAPhotoThatCantFitIsSaidAndNotSent() {
         let capture = Capture(prompt: "Show me.", caption: nil, maxBytes: 10) { _, _ in
             XCTFail("a photo was sent")

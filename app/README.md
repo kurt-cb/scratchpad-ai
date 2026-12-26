@@ -72,7 +72,8 @@ needed to change it.
   - `capture`, when its profile has `capture`, shows the server's words over the page, with Open the
     camera and Cancel. Only the person opens the camera and presses its shutter. The photo they keep
     is sent as a JPEG, through the key, to the profile's `upload`, and the result carries that
-    answer. One that couldn't be sent is said, and can be sent again.
+    answer. One that couldn't be sent is said, and can be sent again. When no answer came, the
+    prompt and the result say it isn't known whether the server kept it.
     - It's refused in words while another asking is open, where `note` would be, and on a device
       with no camera or with the camera not allowed.
   - `profile` asks the server again, as at a start, and takes its newer profile. One asking waits

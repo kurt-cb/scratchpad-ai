@@ -317,6 +317,7 @@ Bearer.
 - Only the person opens the camera and presses its shutter. The app asks for one photo at a time.
 - Cancel is an answer: `ok: true`, with `photo` null and `why`. `ok: false` is for what couldn't be
   done: no camera, the person couldn't see the prompt, or a photo the server didn't take.
+  When no answer came to the photo, its why says it isn't known whether the server kept it.
 - A person takes longer than other commands do. A server that stops waiting keeps a photo that
   comes later all the same, since it arrives at `upload`.
 
