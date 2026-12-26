@@ -207,12 +207,13 @@ final class AppModel: ObservableObject {
             guard let self else { return .words("This pairing's pages are closed.", fix: nil) }
             return await self.refresh(pairing, token: token)
         }, shownChanged: { [weak self] in self?.tellState() })
+        let inFront: @MainActor () -> Bool = { UIApplication.shared.applicationState != .background }
+        let covered: @MainActor () -> Bool = { [weak self] in
+            self?.settingsSheet == true || self?.pairingSheet == true
+        }
+        doers["note"] = AppModel.noteDoer(host: host, inFront: inFront, covered: covered)
         if profile.features.screenshot != nil {
-            doers["screenshot"] = AppModel.screenshotDoer(host: host, inFront: {
-                UIApplication.shared.applicationState != .background
-            }, covered: { [weak self] in
-                self?.settingsSheet == true || self?.pairingSheet == true
-            })
+            doers["screenshot"] = AppModel.screenshotDoer(host: host, inFront: inFront, covered: covered)
         }
         if profile.features.voice != nil {
             let client = client
@@ -287,18 +288,50 @@ final class AppModel: ObservableObject {
                 }
                 side = asked
             }
-            guard inFront() else {
-                return .refused("The app is in the background, so it shows nothing now.", fix: "Open the app on the device.")
-            }
-            guard let pages = host() else { return .refused("This pairing's pages are closed.", fix: nil) }
-            guard !covered() else {
-                return .refused("The app's own screen is open over the page.", fix: "Close it on the device.")
-            }
-            switch await pages.screenshot(side: side) {
-            case let .success(shot): return .done(shot.data)
-            case let .failure(e): return .refused(e.words, fix: e.fix)
+            switch seen(host: host, inFront: inFront, covered: covered) {
+            case let .failure(e):
+                return .refused(e.words, fix: e.fix)
+            case let .success(pages):
+                switch await pages.screenshot(side: side) {
+                case let .success(shot): return .done(shot.data)
+                case let .failure(e): return .refused(e.words, fix: e.fix)
+                }
             }
         }
+    }
+
+    /// The channel's `note`: done once it's over a page the person can see, so a note is never said
+    /// to be shown behind the app's own screen or in the background.
+    static func noteDoer(host: @escaping @MainActor () -> PageHost?,
+                         inFront: @escaping @MainActor () -> Bool,
+                         covered: @escaping @MainActor () -> Bool) -> Channel.Doer {
+        { c in
+            switch Note.read(c.args) {
+            case let .failure(e):
+                return .refused(e.words, fix: e.fix)
+            case let .success(asked):
+                switch seen(host: host, inFront: inFront, covered: covered) {
+                case let .failure(e):
+                    return .refused(e.words, fix: e.fix)
+                case let .success(pages):
+                    pages.post(asked.text, seconds: asked.seconds)
+                    return .done(nil)
+                }
+            }
+        }
+    }
+
+    /// The open pairing's pages, when the person can see them now, or why not.
+    private static func seen(host: @MainActor () -> PageHost?, inFront: @MainActor () -> Bool,
+                             covered: @MainActor () -> Bool) -> Result<PageHost, ViewerError> {
+        guard inFront() else {
+            return .failure(.words("The app is in the background, so it shows nothing now.", fix: "Open the app on the device."))
+        }
+        guard let pages = host() else { return .failure(.words("This pairing's pages are closed.", fix: nil)) }
+        guard !covered() else {
+            return .failure(.words("The app's own screen is open over the page.", fix: "Close it on the device."))
+        }
+        return .success(pages)
     }
 
     // -- the talk path -----------------------------------------------------------------------------

@@ -92,6 +92,9 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     /// The page buttons whose page has finished loading.
     @Published private(set) var loaded: Set<String> = []
     @Published private(set) var ready = false
+    /// The server's note over the page shown, until it's tapped or its seconds are over.
+    @Published private(set) var note: Note?
+    private var noteEnds: Task<Void, Never>?
 
     private var views: [String: WKWebView] = [:]
     /// The server's own pages shown in a section of Settings or About, by path.
@@ -221,11 +224,30 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         return profile.pages.first(where: { $0.id == id })?.path ?? "/"
     }
 
+    /// Show a note over the page, in the place of the one before; gone by itself after `seconds`,
+    /// when it has any.
+    func post(_ text: String, seconds: Int?) {
+        dismissNote()
+        note = Note(text: text)
+        guard let seconds else { return }
+        noteEnds = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000)
+            if !Task.isCancelled { self?.dismissNote() }
+        }
+    }
+
+    func dismissNote() {
+        noteEnds?.cancel()
+        noteEnds = nil
+        note = nil
+    }
+
     /// Take the pages down: stop them, take them out of the window and let them go, so the web
     /// data store is no longer in use.
     func close() {
         closed = true
         preparing?.cancel()
+        dismissNote()
         for id in Array(views.keys) {
             takeDown(id)
         }

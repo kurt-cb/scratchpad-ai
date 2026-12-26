@@ -309,6 +309,10 @@ Bearer.
 - The JPEG is at most 700 KB, so its event is posted in under 1 MiB. The app lowers its quality, then
   its size, to fit.
 
+**`note`:**
+- It's answered `ok: true` once it's over the page. With one of the app's own screens open over the
+  page, or the app in the background, it isn't shown, and it's answered `ok: false`, with why.
+
 **`play`:**
 - The server decides, line by line and device by device, whether a line is an `alarm`, and whether
   the speaker switch may keep it from playing (`silenceable`). The app keeps no alarm rules of its

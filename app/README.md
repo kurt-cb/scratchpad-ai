@@ -66,6 +66,9 @@ needed to change it.
     and path. The bar and the app's own sheets are never in it: with Settings or the pairing screen
     open, or the app in the background, it's refused in words. A picture over 700 KB is given in a
     lower quality, then smaller.
+  - `note` shows a short text over the bottom of the page, until it's tapped, its seconds are over or
+    another takes its place. It's refused in words when the person couldn't see it: with Settings or
+    the pairing screen open, or the app in the background.
   - `profile` asks the server again, as at a start, and takes its newer profile. One asking waits
     for the one before, so a newer profile is taken once.
 - **Plays the server's lines,** when its profile has `channel` and `voice`: the channel's `play`
@@ -106,7 +109,7 @@ needed to change it.
   - If WebKit can't compile those rules, no page opens, and the app says why.
 
 **Not yet:**
-- the channel's `overlay`, `view`, `note` and `capture`, the pages' own `screenshot()`,
+- the channel's `overlay`, `view` and `capture`, the pages' own `screenshot()`,
   and photos asked for;
 - the page bridge, so the pages hear the mic's mode, and open mic with it;
 - looking for a paired server by Bonjour again when its address changes;

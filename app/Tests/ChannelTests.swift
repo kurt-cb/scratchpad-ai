@@ -240,6 +240,77 @@ final class ScreenshotTests: XCTestCase {
     }
 }
 
+/// The channel's `note`, on pages that load nothing.
+///
+/// References: docs/DESIGN.md, section 3
+@MainActor
+final class NoteTests: XCTestCase {
+    private func pages() throws -> PageHost {
+        let profile = #"{"viewer": 1, "name": "Example", "buttons": [{"id": "main", "kind": "page", "label": "Main", "icon": "home", "path": "/home"}]}"#
+        let pairing = Pairing(id: UUID(), address: ServerAddress(host: "127.0.0.1", port: 9),
+                              pin: String(repeating: "0", count: 64), deviceId: "d", deviceName: "Example iPad",
+                              profileJSON: Data(profile.utf8), storeId: UUID(), pairedAt: Date())
+        return PageHost(pairing: pairing, profile: try XCTUnwrap(pairing.profile), token: nil, stopped: StoppedLog())
+    }
+
+    private func said(_ doer: Channel.Doer, _ args: [String: Any]) async -> String? {
+        if case let .refused(words, _) = await doer(ChannelCommand(seq: 1, id: "c1", cmd: "note", args: args)) { return words }
+        return nil
+    }
+
+    func testANoteStaysUntilItsTappedAndANewOneTakesItsPlace() async throws {
+        let host = try pages()
+        let doer = AppModel.noteDoer(host: { host }, inFront: { true }, covered: { false })
+        let first = await said(doer, ["text": "The first, for a moment.", "seconds": 3])
+        XCTAssertNil(first)
+        XCTAssertEqual(host.note?.text, "The first, for a moment.")
+        let second = await said(doer, ["text": "The second."])
+        XCTAssertNil(second)
+        try await Task.sleep(nanoseconds: 3_500_000_000)
+        XCTAssertEqual(host.note?.text, "The second.", "the first one's seconds don't end the second")
+        host.dismissNote()
+        XCTAssertNil(host.note)
+        host.close()
+    }
+
+    func testANoteWithSecondsGoesByItself() async throws {
+        let host = try pages()
+        host.post("For three seconds.", seconds: 3)
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        XCTAssertNotNil(host.note)
+        try await Task.sleep(nanoseconds: 3_000_000_000)
+        XCTAssertNil(host.note)
+        host.close()
+    }
+
+    func testANoteThatCantBeSeenOrIsntOneIsRefusedAndNotShown() async throws {
+        let host = try pages()
+        let text = "The note's text isn't 1 to 500 characters."
+        let seconds = "The note's seconds isn't a whole number from 3 to 120."
+        let seen = AppModel.noteDoer(host: { host }, inFront: { true }, covered: { false })
+        let wrong: [([String: Any], String)] = [
+            ([:], text), (["text": " \n"], text), (["text": String(repeating: "a", count: 501)], text),
+            (["text": "Hello", "seconds": 2], seconds), (["text": "Hello", "seconds": 121], seconds),
+            (["text": "Hello", "seconds": "5"], seconds),
+        ]
+        for (args, words) in wrong {
+            let answered = await said(seen, args)
+            XCTAssertEqual(answered, words, "\(args)")
+        }
+        let away = AppModel.noteDoer(host: { host }, inFront: { false }, covered: { false })
+        let awaySaid = await said(away, ["text": "Hello"])
+        XCTAssertEqual(awaySaid, "The app is in the background, so it shows nothing now.")
+        let under = AppModel.noteDoer(host: { host }, inFront: { true }, covered: { true })
+        let underSaid = await said(under, ["text": "Hello"])
+        XCTAssertEqual(underSaid, "The app's own screen is open over the page.")
+        let closed = AppModel.noteDoer(host: { nil }, inFront: { true }, covered: { false })
+        let closedSaid = await said(closed, ["text": "Hello"])
+        XCTAssertEqual(closedSaid, "This pairing's pages are closed.")
+        XCTAssertNil(host.note, "none of them is shown")
+        host.close()
+    }
+}
+
 /// A server's channel, answering each poll in turn; once they're used, every poll is a 401.
 private final class FakeServer: ChannelTransport {
     private var polls: [Result<[String: Any], Error>]

@@ -77,7 +77,7 @@ final class AppModelTests: XCTestCase {
         let said = await channel.events
         XCTAssertEqual(said.first?["event"] as? String, "hello", "the channel said hello first")
         let hello = try XCTUnwrap(said.first)
-        XCTAssertEqual(hello["does"] as? [String], ["profile", "reload", "show"],
+        XCTAssertEqual(hello["does"] as? [String], ["note", "profile", "reload", "show"],
                        "the page commands, and none of the voice's: the profile has no voice")
         let answered = await channel.result
         let result = try XCTUnwrap(answered)
@@ -112,7 +112,7 @@ final class AppModelTests: XCTestCase {
 
         try await until("the screenshot answered") { await channel.result != nil }
         let hello = await channel.events.first
-        XCTAssertEqual(hello?["does"] as? [String], ["profile", "reload", "screenshot", "show"])
+        XCTAssertEqual(hello?["does"] as? [String], ["note", "profile", "reload", "screenshot", "show"])
         let result = await channel.result
         XCTAssertEqual(result?["ok"] as? Bool, false)
         XCTAssertEqual(result?["error"] as? String, "The app's own screen is open over the page.")

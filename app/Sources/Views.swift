@@ -263,6 +263,11 @@ struct ServerView: View {
                     }
                 }
             }
+            .overlay(alignment: .bottom) {
+                if let note = host.note {
+                    NoteView(note: note) { host.dismissNote() }
+                }
+            }
             bar
         }
         .sheet(isPresented: $model.settingsSheet, onDismiss: { model.settingsGone() }) {
