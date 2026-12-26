@@ -337,11 +337,15 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         view.load(URLRequest(url: url))
     }
 
-    /// A web view in this pairing's store, under its rules, with this host deciding its navigation.
+    /// A web view in this pairing's store, under its rules, with the page bridge for the server's own
+    /// frames, and with this host deciding its navigation.
     private func makeView(named name: String) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = store
         if let rules { configuration.userContentController.add(rules) }
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: PageBridge(profile.features).script(origin: pairing.address.origin),
+            injectionTime: .atDocumentStart, forMainFrameOnly: false))
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = self
         view.uiDelegate = self
