@@ -32,7 +32,8 @@ enum SettingValue: Equatable {
 
 /// The values of the settings a server declares for its section of Settings: read when the section
 /// opens, and set one at a time, through the pinned key and with the device's token. A refusal is
-/// said in the server's words, and the values stay as they were.
+/// said in the server's words, and the values stay as they were. After a change with no answer the app
+/// can read, the server may have made it all the same, so the values are read again.
 ///
 /// References: docs/DESIGN.md, section 2, "Settings and About"
 @MainActor
@@ -52,52 +53,59 @@ final class ServerSettings: ObservableObject {
         answered && setting == nil
     }
 
-    private let pairing: Pairing
-    private let token: String?
-    private let path: String
-    private let client: PairingClient
+    /// Asks the server for the values, or with a JSON body to set one: its answer's status and body.
+    typealias Ask = @MainActor (_ change: [String: Any]?) async throws -> (Int, Data)
 
-    init(pairing: Pairing, token: String?, values path: String, client: PairingClient = PairingClient()) {
-        self.pairing = pairing
+    private let token: String?
+    private let ask: Ask
+
+    init(token: String?, ask: @escaping Ask) {
         self.token = token
-        self.path = path
-        self.client = client
+        self.ask = ask
+    }
+
+    convenience init(pairing: Pairing, token: String?, values path: String, client: PairingClient = PairingClient()) {
+        self.init(token: token) { change in
+            try await client.request(pairing.address, pin: pairing.pin, method: change == nil ? "GET" : "POST",
+                                     path: path, token: token, json: change)
+        }
     }
 
     /// Read every setting's value.
     func read() async {
-        await answered { try await self.client.request(self.pairing.address, pin: self.pairing.pin, path: self.path,
-                                                       token: self.token) }
+        words = await outcome(of: nil)
     }
 
     /// Set one setting. The values shown are the server's answer, or as before when it refused.
     /// Nothing is sent before the values have been read, or while another is being set.
+    /// When it isn't known whether the server made the change, the values are read again: what went
+    /// wrong is said until they show the change made.
     func set(_ id: String, to value: SettingValue) async {
         guard canChange else { return }
         setting = id
         defer { setting = nil }
-        await answered { try await self.client.request(self.pairing.address, pin: self.pairing.pin, method: "POST",
-                                                       path: self.path, token: self.token,
-                                                       json: ["id": id, "value": value.json]) }
+        words = await outcome(of: ["id": id, "value": value.json])
+        guard words?.mayBeDone == true else { return }
+        if await outcome(of: nil) == nil, values[id] == value { words = nil }
     }
 
-    private func answered(_ ask: () async throws -> (Int, Data)) async {
+    /// Ask the server, and keep the values and notes it answers; or why there are none, in words.
+    private func outcome(of change: [String: Any]?) async -> ViewerError? {
         guard token != nil else {
-            words = .words("This iPad doesn't hold this pairing's token, so its server's settings can't be read.",
-                           fix: "Pair again, with the code the server shows.")
-            return
+            return .words("This iPad doesn't hold this pairing's token, so its server's settings can't be read.",
+                          fix: "Pair again, with the code the server shows.")
         }
         do {
-            let (status, data) = try await ask()
+            let (status, data) = try await ask(change)
             guard status == 200 else { throw ViewerError.refusal(data, status: status) }
             values = try ServerSettings.values(data)
             notes = ServerSettings.notes(data)
             answered = true
-            words = nil
+            return nil
         } catch let e as ViewerError {
-            words = e
+            return e
         } catch {
-            words = .words(error.localizedDescription, fix: nil)
+            return .words(error.localizedDescription, fix: nil)
         }
     }
 
@@ -106,7 +114,7 @@ final class ServerSettings: ObservableObject {
     static func values(_ data: Data) throws -> [String: SettingValue] {
         guard let doc = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let listed = doc["values"] as? [String: Any] else {
-            throw ViewerError.words("The server's answer about its settings isn't the contract's.", fix: nil)
+            throw ViewerError.unsure("The server's answer about its settings isn't the contract's.", fix: nil)
         }
         var out: [String: SettingValue] = [:]
         for (id, value) in listed {

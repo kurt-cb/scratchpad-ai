@@ -247,7 +247,8 @@ Every other path comes from the profile.
     `step`, with its `unit`. An app that doesn't know a setting's kind leaves it out. The app reads
     their values from `settings.values` when the section opens, and sets one at a time as the
     person changes it (section 6). A refusal is said in its words, and the setting shows its value
-    as before.
+    as before. After a change with no answer, the app reads the values again, since the server may
+    have made it.
   - `path`: a page of the server's, shown in the section, in the pairing's own web data store.
   - Without `settings`, the section says the server has none.
 - **About, the app's section:** its name, version and build, and its licence.

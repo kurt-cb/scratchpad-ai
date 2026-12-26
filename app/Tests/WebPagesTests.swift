@@ -432,6 +432,51 @@ final class WebPagesTests: XCTestCase {
         XCTAssertFalse(stranger.canChange, "values never read can't be changed")
     }
 
+    func testAChangeWithNoAnswerReadsTheValuesAgain() async {
+        /// The server's values, whether it makes a change, and what comes of one instead of its answer.
+        var kept = 5.0, makes = true, reads = true
+        var comes: () throws -> (Int, Data) = { throw ViewerError.unsure("The server didn't answer.", fix: nil) }
+        var asked: [String] = []
+        let settings = ServerSettings(token: "EXAMPLE-token") { change in
+            asked.append(change == nil ? "read" : "set")
+            if let change {
+                if makes { kept = change["value"] as? Double ?? -1 }
+                return try comes()
+            }
+            guard reads else { throw ViewerError.words("The server isn't there.", fix: nil) }
+            return (200, Data(#"{"ok": true, "values": {"tries": \#(kept)}}"#.utf8))
+        }
+        await settings.read()
+        await settings.set("tries", to: .number(4))
+        XCTAssertEqual(asked, ["read", "set", "read"])
+        XCTAssertEqual(settings.values["tries"], .number(4))
+        XCTAssertNil(settings.words, "the values show the change made")
+
+        makes = false
+        await settings.set("tries", to: .number(3))
+        XCTAssertEqual(settings.values["tries"], .number(4), "the server's value, read again")
+        XCTAssertEqual(settings.words?.words, "The server didn't answer.", "a change not made is still said")
+
+        makes = true
+        comes = { (200, Data("not the contract's".utf8)) }
+        await settings.set("tries", to: .number(2))
+        XCTAssertEqual(settings.values["tries"], .number(2), "an answer the app can't read is no answer")
+        XCTAssertNil(settings.words)
+
+        comes = { (502, Data(#"{"ok": false, "error": "Nothing behind it answered."}"#.utf8)) }
+        reads = false
+        await settings.set("tries", to: .number(1))
+        XCTAssertEqual(settings.values["tries"], .number(2), "with no values read, they stay as they were")
+        XCTAssertEqual(settings.words?.words, "Nothing behind it answered.", "the change's own words")
+        XCTAssertTrue(settings.canChange)
+
+        asked = []
+        comes = { (400, Data(#"{"ok": false, "error": "Not that."}"#.utf8)) }
+        await settings.set("tries", to: .number(9))
+        XCTAssertEqual(asked, ["set"], "a refusal is an answer, so nothing is read again")
+        XCTAssertEqual(settings.words?.words, "Not that.")
+    }
+
     func testAValueIsABooleanAStringOrANumberAndNothingElse() throws {
         let values = try ServerSettings.values(Data(#"{"ok": true, "values": {"a": true, "b": "15", "c": 1, "d": [1], "e": 2.5}}"#.utf8))
         XCTAssertEqual(values, ["a": .on(true), "b": .choice("15"), "c": .number(1), "e": .number(2.5)])
