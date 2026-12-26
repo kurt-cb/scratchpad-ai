@@ -67,6 +67,12 @@ enum ViewerError: Error, Equatable {
             return .unsure("The server at \(address.shown) didn't answer.", fix: local)
         case .notConnectedToInternet?:
             return .words("This iPad isn't on a network.", fix: "Join the server's network, then try again.")
+        case .dataNotAllowed?, .internationalRoamingOff?, .callIsActive?:
+            return .words("This iPad's mobile data can't be used by this app now, so nothing was sent to the server.",
+                          fix: "Join the server's network, or allow this app mobile data in Settings, then try again.")
+        case .badURL?, .unsupportedURL?, .appTransportSecurityRequiresSecureConnection?:
+            return .words("The app couldn't ask \(address.shown), so nothing was sent to it: "
+                          + error.localizedDescription, fix: nil)
         case .secureConnectionFailed?, .serverCertificateUntrusted?, .serverCertificateHasBadDate?,
              .serverCertificateHasUnknownRoot?, .serverCertificateNotYetValid?, .cancelled?:
             return .words("The server at \(address.shown) didn't complete a secure connection.",

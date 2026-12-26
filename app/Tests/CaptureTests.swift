@@ -124,6 +124,11 @@ final class CaptureTests: XCTestCase {
         XCTAssertFalse(may(.cannotConnectToHost))
         XCTAssertFalse(may(.notConnectedToInternet))
         XCTAssertFalse(may(.secureConnectionFailed))
+        for code: URLError.Code in [.dataNotAllowed, .internationalRoamingOff, .callIsActive, .badURL,
+                                    .unsupportedURL, .appTransportSecurityRequiresSecureConnection] {
+            XCTAssertFalse(may(code), "nothing was sent: \(code.rawValue)")
+        }
+        XCTAssertTrue(may(.badServerResponse), "any other error isn't known")
         XCTAssertFalse(may(.timedOut, presented: "b"), "another key's server is sent nothing")
         XCTAssertTrue(ViewerError.refused(status: 504, words: "", fix: nil).mayBeDone)
         XCTAssertFalse(ViewerError.refused(status: 507, words: "", fix: nil).mayBeDone)
