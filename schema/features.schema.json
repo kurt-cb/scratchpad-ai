@@ -161,7 +161,7 @@
         "values"
       ],
       "additionalProperties": false,
-      "description": "200 to GET <settings.values>, and to a POST of setting_change: each declared setting's value, by its id. A toggle's is a boolean, a choice's one of its choices' values.",
+      "description": "200 to GET <settings.values>, and to a POST of setting_change: each declared setting's value, by its id. A toggle's is a boolean, a choice's one of its choices' values, a number's a number.",
       "properties": {
         "ok": {
           "const": true
@@ -175,7 +175,8 @@
           "additionalProperties": {
             "type": [
               "boolean",
-              "string"
+              "string",
+              "number"
             ]
           }
         }
@@ -197,7 +198,8 @@
         "value": {
           "type": [
             "boolean",
-            "string"
+            "string",
+            "number"
           ]
         }
       }

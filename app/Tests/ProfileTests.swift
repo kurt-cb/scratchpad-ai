@@ -23,7 +23,8 @@ final class ProfileTests: XCTestCase {
     private static let readPast: Set<String> = [
         "profile.page-with-target.json", "profile.unknown-feature.json", "profile.unknown-icon.json",
         "profile.bridge-alias-not-a-name.json", "profile.settings-path-and-items.json",
-        "profile.setting-choice-without-choices.json",
+        "profile.setting-choice-without-choices.json", "profile.setting-number-without-step.json",
+        "profile.setting-number-max-not-above-min.json", "profile.setting-toggle-with-min.json",
     ]
 
     private func profiles(in folder: String) throws -> [URL] {
@@ -85,11 +86,12 @@ final class ProfileTests: XCTestCase {
         let server = try Profile.decode(Data(contentsOf: Self.schema.appendingPathComponent("examples/profile.example-server.json")))
         guard case let .items(items, values)? = server.settings else { return XCTFail("no settings items") }
         XCTAssertEqual(values, "/viewer/settings")
-        XCTAssertEqual(items.map(\.id), ["home-context", "code-life"])
+        XCTAssertEqual(items.map(\.id), ["home-context", "code-life", "code-tries"])
         XCTAssertEqual(items[0].kind, .toggle)
         XCTAssertNotNil(items[0].help)
         XCTAssertEqual(items[1].kind, .choice([.init(value: "5", label: "5 minutes"), .init(value: "15", label: "15 minutes"),
                                                .init(value: "30", label: "30 minutes")]))
+        XCTAssertEqual(items[2].kind, .number(.init(min: 1, max: 10, step: 1, unit: "tries")))
         XCTAssertEqual(server.about, .items([.init(label: "Version", value: "0.3.0"), .init(label: "Users", value: "user1, user2")]))
         let minimal = try Profile.decode(Data(contentsOf: Self.schema.appendingPathComponent("examples/profile.minimal.json")))
         XCTAssertNil(minimal.settings)
@@ -97,10 +99,33 @@ final class ProfileTests: XCTestCase {
     }
 
     func testASettingsSectionTheAppCantShowIsLeftOut() throws {
-        for name in ["profile.settings-path-and-items.json", "profile.setting-choice-without-choices.json"] {
+        for name in ["profile.settings-path-and-items.json", "profile.setting-choice-without-choices.json",
+                     "profile.setting-number-without-step.json", "profile.setting-number-max-not-above-min.json"] {
             let profile = try Profile.decode(Data(contentsOf: Self.schema.appendingPathComponent("not-valid/\(name)")))
             XCTAssertNil(profile.settings, name)
         }
+    }
+
+    func testANumbersValueIsSaidWithItsUnit() {
+        let tries = Profile.Setting.Steps(min: 1, max: 10, step: 1, unit: "tries")
+        XCTAssertEqual(tries.said(5), "5 tries")
+        XCTAssertEqual(tries.said(nil), "", "nothing until the value is read")
+        XCTAssertEqual(Profile.Setting.Steps(min: 0, max: 1, step: 0.5, unit: nil).said(0.5), "0.5")
+    }
+
+    func testANumberInTenthsStaysOnItsSteps() {
+        let margin = Profile.Setting.Steps(min: 0, max: 2, step: 0.1, unit: "m")
+        XCTAssertNotEqual(0.2 + 0.1, 0.3, "a stepper's sum leaves the steps")
+        XCTAssertEqual(margin.snapped(0.2 + 0.1), 0.3)
+        XCTAssertEqual(margin.said(0.2 + 0.1), "0.3 m")
+        XCTAssertEqual(margin.said(1), "1.0 m", "said with the step's decimals")
+        XCTAssertEqual(margin.snapped(0.34), 0.3)
+        XCTAssertEqual(margin.snapped(2.04), 2, "never past max")
+        XCTAssertEqual(margin.snapped(-1), 0, "never below min")
+        XCTAssertEqual(margin.said(0.25), "0.25 m", "a value off the steps is said as it is")
+        let offset = Profile.Setting.Steps(min: 0.05, max: 1, step: 0.1, unit: nil)
+        XCTAssertEqual(offset.snapped(0.05 + 0.1 + 0.1), 0.25)
+        XCTAssertEqual(offset.snapped(1), 0.95, "the last step at or under max")
     }
 
     func testASectionsPathMustBeTheServers() throws {

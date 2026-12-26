@@ -243,9 +243,11 @@ Every other path comes from the profile.
   - the mic and speaker choices, when those features are on;
   - the addresses stopped.
 - **Settings, the server's section,** from the profile's `settings`:
-  - `items`: up to 8 settings, each a toggle or a choice. The app reads their values from
-    `settings.values` when the section opens, and sets one at a time as the person changes it
-    (section 6). A refusal is said in its words, and the setting shows its value as before.
+  - `items`: up to 8 settings, each a toggle, a choice, or a number from `min` to `max` in steps of
+    `step`, with its `unit`. An app that doesn't know a setting's kind leaves it out. The app reads
+    their values from `settings.values` when the section opens, and sets one at a time as the
+    person changes it (section 6). A refusal is said in its words, and the setting shows its value
+    as before.
   - `path`: a page of the server's, shown in the section, in the pairing's own web data store.
   - Without `settings`, the section says the server has none.
 - **About, the app's section:** its name, version and build, and its licence.

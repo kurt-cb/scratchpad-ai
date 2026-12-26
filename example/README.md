@@ -42,8 +42,9 @@ key.
   - Each app whose profile changed and whose channel is up is sent `profile` at once, after a
     config or page change and after a setting's change.
 - **Its sections of the app's Settings and About.**
-  - Settings: two settings it declares, "Show whose Home it is" (a toggle) and "How long a code
-    lasts" (a choice of 5, 15, 30 or 60 minutes). The app reads and sets their values at
+  - Settings: three settings it declares, "Show whose Home it is" (a toggle), "How long a code
+    lasts" (a choice of 5, 15, 30 or 60 minutes) and "Wrong codes that end a code" (a number from 1
+    to 10, 5 at first). The app reads and sets their values at
     `/viewer/settings` with the device's token, and a value it can't take is refused in words. The
     values are kept in its state folder.
   - About: its version, and the users its config lists.

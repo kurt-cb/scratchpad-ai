@@ -56,6 +56,13 @@ def profile_problems(p: dict) -> list[str]:
         out.append("no button shows a page")
     if any(b.get("kind") == "talk" for b in buttons) and "talk" not in p.get("features", {}):
         out.append("a talk button with no talk feature")
+    settings = p.get("settings", {})
+    items = settings.get("items", []) if isinstance(settings, dict) else []
+    for s in items:
+        if (isinstance(s, dict) and s.get("kind") == "number"
+                and all(isinstance(s.get(k), (int, float)) for k in ("min", "max"))
+                and not s["max"] > s["min"]):
+            out.append("a number setting's max isn't more than its min")
     return out
 
 

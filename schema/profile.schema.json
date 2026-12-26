@@ -562,9 +562,10 @@
         "kind": {
           "enum": [
             "toggle",
-            "choice"
+            "choice",
+            "number"
           ],
-          "description": "toggle: on or off, a boolean value; choice: one of choices, a string value."
+          "description": "toggle: on or off, a boolean value; choice: one of choices, a string value; number: a number from min to max, in steps of step from min. An app that doesn't know a kind leaves that setting out."
         },
         "choices": {
           "type": "array",
@@ -591,6 +592,25 @@
             }
           }
         },
+        "min": {
+          "type": "number",
+          "description": "A number's least value."
+        },
+        "max": {
+          "type": "number",
+          "description": "A number's greatest value, more than min."
+        },
+        "step": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "A number's step: each value is min and a whole number of steps."
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12,
+          "description": "Words after a number's value, such as \"minutes\"."
+        },
         "help": {
           "type": "string",
           "minLength": 1,
@@ -598,25 +618,71 @@
           "description": "A line under the setting, saying what it does."
         }
       },
-      "if": {
-        "properties": {
-          "kind": {
-            "const": "choice"
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "choice"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "choices"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "choices"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "number"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "min",
+              "max",
+              "step"
+            ]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "min"
+                  ]
+                },
+                {
+                  "required": [
+                    "max"
+                  ]
+                },
+                {
+                  "required": [
+                    "step"
+                  ]
+                },
+                {
+                  "required": [
+                    "unit"
+                  ]
+                }
+              ]
+            }
           }
         }
-      },
-      "then": {
-        "required": [
-          "choices"
-        ]
-      },
-      "else": {
-        "not": {
-          "required": [
-            "choices"
-          ]
-        }
-      }
+      ]
     }
   }
 }

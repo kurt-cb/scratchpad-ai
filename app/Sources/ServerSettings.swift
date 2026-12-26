@@ -1,14 +1,16 @@
 import Foundation
 
-/// A server setting's value: on or off, or the value of one of its choices.
+/// A server setting's value: on or off, the value of one of its choices, or a number.
 enum SettingValue: Equatable {
     case on(Bool)
     case choice(String)
+    case number(Double)
 
     var json: Any {
         switch self {
         case let .on(on): return on
         case let .choice(value): return value
+        case let .number(value): return value
         }
     }
 
@@ -19,6 +21,11 @@ enum SettingValue: Equatable {
 
     var choice: String? {
         if case let .choice(value) = self { return value }
+        return nil
+    }
+
+    var number: Double? {
+        if case let .number(value) = self { return value }
         return nil
     }
 }
@@ -91,7 +98,8 @@ final class ServerSettings: ObservableObject {
         }
     }
 
-    /// The values in a server's answer, by setting id: a boolean for a toggle, a string for a choice.
+    /// The values in a server's answer, by setting id: a boolean for a toggle, a string for a choice,
+    /// a number for a number.
     static func values(_ data: Data) throws -> [String: SettingValue] {
         guard let doc = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let listed = doc["values"] as? [String: Any] else {
@@ -104,6 +112,8 @@ final class ServerSettings: ObservableObject {
                 out[id] = .on(number.boolValue)
             } else if let text = value as? String {
                 out[id] = .choice(text)
+            } else if let number = value as? NSNumber, number.doubleValue.isFinite {
+                out[id] = .number(number.doubleValue)
             }
         }
         return out
