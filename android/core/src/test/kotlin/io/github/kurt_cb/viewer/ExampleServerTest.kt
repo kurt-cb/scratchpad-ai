@@ -184,6 +184,22 @@ class ExampleServerTest {
             assertThrows(path, ViewerError.Words::class.java) { PinnedClient(address, pin).request("GET", path, token) }
         }
         assertEquals("https://[fd00::1]:8443/v?a=1", ServerAddress("fd00::1", 8443).url("/v?a=1").toString())
-        assertNull("a name can't carry more", ServerAddress("server.local/x@elsewhere.example").url("/v"))
+        for (host in listOf("server.local/x@elsewhere.example", "me@elsewhere.example", "fd00::1]@[fd00::2", "a..b", "")) {
+            assertNull("a name can't carry more: $host", ServerAddress(host).url("/v"))
+        }
+        assertEquals("https://my_server.local:443/v", ServerAddress("my_server.local").url("/v").toString())
+    }
+
+    /** The contract's path is any printable ASCII but a space and a backslash. */
+    @Test
+    fun everyPathTheContractAllowsIsAsked() {
+        assertEquals("/v%7Bid%7D%7C?q=50%25&r=%20&s%5B%5D=%5E#a%23b", address.url("/v{id}|?q=50%&r=%20&s[]=^#a#b")?.run { "$file#$ref" })
+        for (c in '!'..'~') {
+            if (c == '\\') continue
+            val path = "/nothing-here$c"
+            assertEquals(path, 404, PinnedClient(address, pin).request("GET", path, token).status)
+        }
+        assertEquals("/%2F", address.url("/%2F")?.file)
+        assertEquals("/%252", address.url("/%2")?.file)
     }
 }

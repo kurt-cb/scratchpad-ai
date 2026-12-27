@@ -29,7 +29,9 @@ sealed interface SettingValue {
  * are they when the app comes back in front, since they may have been changed elsewhere meanwhile.
  *
  * Every call that asks the server blocks until it's done, so none is made on the main thread.
- * [changed] is told each new [State], on the thread that made it.
+ * [changed] is told each new [State], on the thread that made it, in the order they were made and one
+ * at a time. The next one waits for it to return, so it asks nothing of these settings itself, and
+ * waits for no thread that does.
  *
  * References: docs/DESIGN.md, section 2, "Settings and About"
  */
@@ -64,6 +66,9 @@ class ServerSettings(
 
     /** Held while the server is asked, so its answers are kept in the order they were asked for. */
     private val asking = Any()
+
+    /** Held while a new state is made and told, so none is told after a newer one. */
+    private val telling = Any()
 
     /** Whether to offer reading the values again: they weren't read, and this device can ask. */
     val canTryAgain: Boolean get() = canTryAgain(state)
@@ -136,11 +141,13 @@ class ServerSettings(
 
     /** Take a new state, unless it isn't the time for it; whether it was taken. */
     private fun become(unless: (State) -> Boolean = { false }, next: (State) -> State): Boolean {
-        val now = synchronized(this) {
-            if (unless(state)) return false
-            next(state).also { state = it }
+        synchronized(telling) {
+            val now = synchronized(this) {
+                if (unless(state)) return false
+                next(state).also { state = it }
+            }
+            changed(now)
         }
-        changed(now)
         return true
     }
 
