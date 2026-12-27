@@ -492,13 +492,13 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     }
 
     private func said(_ error: Error, _ webView: WKWebView) {
-        pictured.remove(ObjectIdentifier(webView))
         // The load a refused key ended was said already, whatever error it ends with.
         if keyRefused.remove(ObjectIdentifier(webView)) != nil { return }
         let e = error as NSError
         // A navigation the app cancelled ends this way, and was said already.
         if e.domain == "WebKitErrorDomain" && e.code == 102 { return }
         if e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled { return }
+        pictured.remove(ObjectIdentifier(webView))
         words = ViewerError.unreachable(error, address: pairing.address, presented: nil, pin: nil)
     }
 
