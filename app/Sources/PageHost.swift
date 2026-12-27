@@ -448,17 +448,17 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     /// that page to ask for. A page being shown as it goes there has its picture already.
     private func grab(before url: URL, in webView: WKWebView) async {
         let page = ObjectIdentifier(webView)
-        let shownGoing = pictured.remove(page) != nil
         let path = profile.features.screenshot?.reportPath
         switch ReportGrabs.move(from: arrived[page], to: url.path, report: path) {
         case .elsewhere:
+            pictured.remove(page)
             grabs.hold(nil, for: page)
         case .within:
             break
         case .opens:
-            if shownGoing { return }
-            // A page that has loaded nothing has nothing to picture.
-            let source = views[shown].flatMap { arrived[ObjectIdentifier($0)] == nil ? nil : $0 }
+            // A redirect on the way there asks again, so this holds until the page has arrived.
+            if pictured.contains(page) { return }
+            let source = views[shown]
             let taking = Task { [weak self] in await self?.taken(of: source) }
             grabs.hold(taking, for: page)
             // The page goes on once it has been pictured as it was.
@@ -466,8 +466,9 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         }
     }
 
+    /// A page's picture, or nil: a page that has loaded nothing has nothing to picture.
     private func taken(of page: WKWebView?) async -> String? {
-        guard let page, case let .success(url) = await pngURL(of: page) else { return nil }
+        guard let page, arrived[ObjectIdentifier(page)] != nil, case let .success(url) = await pngURL(of: page) else { return nil }
         return url
     }
 
@@ -491,6 +492,7 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     }
 
     private func said(_ error: Error, _ webView: WKWebView) {
+        pictured.remove(ObjectIdentifier(webView))
         // The load a refused key ended was said already, whatever error it ends with.
         if keyRefused.remove(ObjectIdentifier(webView)) != nil { return }
         let e = error as NSError
