@@ -41,6 +41,16 @@ jobs:
           .venv/bin/python -m unittest discover -s tools/tests -v 2>&1 | tee tools-tests.log \
             || { .venv/bin/python .github/annotate.py unittest tools-tests.log; exit 1; }
 
+  android:
+    name: the Android app's own logic, and its tests against the example server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+      - name: its tests, with the runner's own JDK 21
+        run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --no-daemon --console=plain :core:test
+        working-directory: android
+
   ipad:
     name: the iPad app, built unsigned, and its tests on an iPad simulator
     runs-on: macos-latest
