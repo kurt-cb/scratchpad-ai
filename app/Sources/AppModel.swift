@@ -22,10 +22,16 @@ final class AppModel: ObservableObject {
     /// Why a pairing can't open, said beside it in the list.
     @Published private(set) var problems: [UUID: ViewerError] = [:]
     @Published var words: ViewerError?
-    @Published var pairingSheet = false
-    @Published var settingsSheet = false
+    @Published var pairingSheet = false {
+        didSet { coverChanged() }
+    }
+    @Published var settingsSheet = false {
+        didSet { coverChanged() }
+    }
     /// The photo the open pairing's server is asking the person for now.
-    @Published private(set) var capturing: Capture?
+    @Published private(set) var capturing: Capture? {
+        didSet { coverChanged() }
+    }
 
     /// Said once the pairing sheet has gone: an alert isn't shown while a sheet is going away.
     private var afterPairingSheet: ViewerError?
@@ -44,7 +50,7 @@ final class AppModel: ObservableObject {
     private var watching: AnyCancellable?
     /// The open pairing's channel and voice, when its profile has both.
     private var channel: Channel?
-    /// The mic, open only while a talk button is held, and the turn it's sending.
+    /// The mic, open only while a talk button or the mic button is held, and the turn it's sending.
     private let mic = Mic()
     private var talking: TalkSender?
     /// The talk button held now, by its id.
@@ -56,6 +62,8 @@ final class AppModel: ObservableObject {
     /// Gives the iPad's sound back, once no line has its turn and no mic runs:
     /// `SoundSession.giveBack`, unless a test gives its own.
     var giveBack: () -> Void = SoundSession.giveBack
+    /// Whether the person lets the app use the mic: `Mic.allowed`, unless a test gives its own.
+    var micAllowed: () async -> Bool = Mic.allowed
     /// When the channel was last told what's shown, and the telling waiting for its second.
     private var stateTold = Date.distantPast
     private var stateLater: Task<Void, Never>?
@@ -169,12 +177,12 @@ final class AppModel: ObservableObject {
     /// The mic button's mode for a pairing: the one the person chose, else the profile's first.
     /// Nil when the profile has no mic, or offers no mode this app gives.
     func micMode(_ id: UUID, profile: Profile) -> MicMode? {
-        let offered = MicMode.offered(profile.features.mic)
+        let offered = MicMode.offered(profile)
         if let kept = defaults.string(forKey: "viewer.mic.\(id.uuidString)").flatMap(MicMode.init(rawValue:)),
            offered.contains(kept) {
             return kept
         }
-        return MicMode.first(profile.features.mic)
+        return MicMode.first(profile)
     }
 
     /// The mic button as it is for a pairing, or nil when its profile has none. An open mic the person
@@ -191,14 +199,24 @@ final class AppModel: ObservableObject {
         defaults.set(mode.rawValue, forKey: "viewer.mic.\(id.uuidString)")
         defaults.set(mode != .open, forKey: "viewer.mic-muted.\(id.uuidString)")
         guard openHost?.pairing.id == id else { return }
+        if micHeld { talkReleased() }
         micHeld = false
         tellPages()
         tellState()
     }
 
-    /// The person holds the mic button, or lets it go. Only push to talk is held.
+    /// The person holds the mic button, or lets it go. Only push to talk is held. With a talk path,
+    /// each hold is a turn there; without one, the page shown hears it.
     func holdMic(_ down: Bool) {
         guard let host = openHost, micMode(host.pairing.id, profile: host.profile) == .ptt else { return }
+        if let target = host.profile.micTarget {
+            if !down {
+                if micHeld { talkReleased() }
+            } else if !away, !micHeld {
+                micHeld = startTurn(to: target)
+            }
+            return
+        }
         micHeld = down && !away
         tellPages()
     }
@@ -212,10 +230,21 @@ final class AppModel: ObservableObject {
         tellPages()
     }
 
-    /// Tells the open pairing's pages the mic button's state.
+    /// Tells the open pairing's pages the mic button's state. Under one of the app's own screens, the
+    /// page isn't seen.
     private func tellPages() {
         guard let host = openHost, let button = micButton(host.pairing.id, profile: host.profile) else { return }
-        host.micStates.say(button.state)
+        host.mic = covered ? button.unseen : button
+    }
+
+    /// Whether one of the app's own screens is over the page.
+    private var covered: Bool { settingsSheet || pairingSheet || capturing != nil }
+
+    /// One of the app's own screens came over the page, or went. A press the page heard ends with it,
+    /// and a turn on the talk path goes on.
+    private func coverChanged() {
+        if covered, openHost?.profile.micTarget == nil { micHeld = false }
+        tellPages()
     }
 
     /// What the open pairing shows now, as the channel's `state` event.
@@ -255,7 +284,7 @@ final class AppModel: ObservableObject {
         }, shownChanged: { [weak self] in self?.tellState() })
         let inFront: @MainActor () -> Bool = { UIApplication.shared.applicationState != .background }
         let covered: @MainActor () -> Bool = { [weak self] in
-            self?.settingsSheet == true || self?.pairingSheet == true || self?.capturing != nil
+            self?.covered == true
         }
         doers["note"] = AppModel.noteDoer(host: host, inFront: inFront, covered: covered)
         if profile.features.screenshot != nil {
@@ -420,11 +449,18 @@ final class AppModel: ObservableObject {
 
     // -- the talk path -----------------------------------------------------------------------------
 
-    /// The person pressed a talk button: the mic opens, and the turn goes to the server as it's said.
+    /// The person pressed a talk button.
     func talkPressed(_ button: Profile.Button) {
-        guard talking == nil, case let .talk(target, _) = button.kind, let host = openHost,
+        guard case let .talk(target, _) = button.kind, startTurn(to: target) else { return }
+        talkingTo = button.id
+    }
+
+    /// The mic opens, and the turn goes to the server as it's said. False when another turn is going,
+    /// or there's nowhere to send one.
+    private func startTurn(to target: String) -> Bool {
+        guard talking == nil, let host = openHost,
               let path = host.profile.features.talk?.path, let token = store.token(for: host.pairing.id)
-        else { return }
+        else { return false }
         let pairing = host.pairing
         let client = client
         let sender = TalkSender(path: path, target: target) { query, body in
@@ -432,9 +468,9 @@ final class AppModel: ObservableObject {
                                      token: token, body: body)
         }
         talking = sender
-        talkingTo = button.id
         Task { [weak self] in
-            let allowed = await Mic.allowed()
+            guard let ask = self?.micAllowed else { return }
+            let allowed = await ask()
             guard let self, self.talking === sender else { return }
             guard allowed else {
                 self.talkStopped(.words("This app isn't allowed to use the mic.",
@@ -449,6 +485,7 @@ final class AppModel: ObservableObject {
                 self.talkStopped(.words("This iPad's mic wouldn't start.", fix: nil))
             }
         }
+        return true
     }
 
     /// The person let go: the mic closes, and the turn's last part is sent. A turn the server ended
@@ -458,6 +495,7 @@ final class AppModel: ObservableObject {
         closeMic()
         talking = nil
         talkingTo = nil
+        micHeld = false
         Task { [weak self] in
             if case let .ended(why) = await sender.finish() {
                 self?.openHost?.words = .words(why, fix: nil)
@@ -475,6 +513,7 @@ final class AppModel: ObservableObject {
         closeMic()
         talking = nil
         talkingTo = nil
+        micHeld = false
         openHost?.words = why
     }
 

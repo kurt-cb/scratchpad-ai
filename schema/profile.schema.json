@@ -410,7 +410,7 @@
         "mic": {
           "type": "object",
           "additionalProperties": false,
-          "description": "The app's mic button, which the pages hear through the bridge.",
+          "description": "The app's mic button. With talk and a talk button, its sound goes to the talk path, to the first talk button's target, and there's no open mic; otherwise the pages hear the button through the bridge.",
           "properties": {
             "modes": {
               "type": "array",
@@ -440,7 +440,7 @@
             "path"
           ],
           "additionalProperties": false,
-          "description": "Where a talk button sends the mic, as parts of one turn.",
+          "description": "Where a talk button, and the mic button, send the mic, as parts of one turn.",
           "properties": {
             "path": {
               "$ref": "#/$defs/path"

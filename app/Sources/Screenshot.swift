@@ -53,8 +53,8 @@ struct Screenshot {
     }
 }
 
-/// The pictures taken just before a page opened the report page: one for each page, given once, and let
-/// go when its page leaves the report page.
+/// The pictures taken just before the report page opened or was shown: one for each page, given once,
+/// and let go when its page leaves the report page.
 struct ReportGrabs {
     /// Where a page is going: onto the report page, from there to there, or anywhere else.
     enum Move {
@@ -63,13 +63,13 @@ struct ReportGrabs {
         case elsewhere
     }
 
-    private var held: [ObjectIdentifier: String] = [:]
+    private var held: [ObjectIdentifier: Task<String?, Never>] = [:]
 
-    mutating func hold(_ url: String?, for page: ObjectIdentifier) {
-        held[page] = url
+    mutating func hold(_ picture: Task<String?, Never>?, for page: ObjectIdentifier) {
+        held[page] = picture
     }
 
-    mutating func take(_ page: ObjectIdentifier) -> String? {
+    mutating func take(_ page: ObjectIdentifier) -> Task<String?, Never>? {
         held.removeValue(forKey: page)
     }
 

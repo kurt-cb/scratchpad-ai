@@ -2,9 +2,9 @@ import Foundation
 
 /// The mic button's modes: mute, push to talk and open. The person chooses one for each pairing, and
 /// no command changes it. The server hears the mode in the channel's `state`, and its pages hear the
-/// button's state through the page bridge.
+/// button's state through the page bridge, unless the button's sound goes to the server's talk path.
 ///
-/// References: docs/DESIGN.md, sections 2, 3 and 5
+/// References: docs/DESIGN.md, sections 2 to 5
 enum MicMode: String, CaseIterable {
     case mute
     case ptt
@@ -26,6 +26,15 @@ enum MicMode: String, CaseIterable {
         }
     }
 
+    /// The modes the app gives for a profile. A turn on the talk path has an end and an open mic has
+    /// none, so there's no open mic where the button's sound goes there. A profile that asks for
+    /// nothing else there is given the other two.
+    static func offered(_ profile: Profile) -> [MicMode] {
+        let named = offered(profile.features.mic)
+        guard profile.micTarget != nil, named.contains(.open) else { return named }
+        return named == [.open] ? [.mute, .ptt] : named.filter { $0 != .open }
+    }
+
     /// The modes a profile's `mic` offers, in this app's order. A `mic` that names no modes offers
     /// every one.
     static func offered(_ mic: Profile.Features.Mic?) -> [MicMode] {
@@ -34,11 +43,11 @@ enum MicMode: String, CaseIterable {
         return allCases.filter { named.contains($0.rawValue) }
     }
 
-    /// The mode a pairing starts in the first time: the profile's `start` when it's offered, else push
-    /// to talk when it's offered, else the first offered. Nil when none is offered.
-    static func first(_ mic: Profile.Features.Mic?) -> MicMode? {
-        let given = Self.offered(mic)
-        if let start = mic?.start.flatMap(MicMode.init(rawValue:)), given.contains(start) { return start }
+    /// The mode a pairing starts in the first time: the profile's `start` when the app gives it, else
+    /// push to talk when it does, else the first given. Nil when none is.
+    static func first(_ profile: Profile) -> MicMode? {
+        let given = offered(profile)
+        if let start = profile.features.mic?.start.flatMap(MicMode.init(rawValue:)), given.contains(start) { return start }
         return given.contains(.ptt) ? .ptt : given.first
     }
 }
@@ -50,6 +59,13 @@ struct MicButton: Equatable {
     var held = false
     var openMuted = false
     var inFront = true
+
+    /// The button as a page hears it that the person can't see: never live.
+    var unseen: MicButton {
+        var button = self
+        button.inFront = false
+        return button
+    }
 
     /// The state the pages hear, in the contract's words.
     var state: String {

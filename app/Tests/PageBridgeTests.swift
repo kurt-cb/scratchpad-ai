@@ -10,9 +10,10 @@ import XCTest
 /// References: docs/DESIGN.md, section 5
 @MainActor
 final class PageBridgeTests: XCTestCase {
-    private func bridge(_ features: String) throws -> PageBridge {
-        let json = #"{"viewer": 1, "name": "Example", "buttons": [{"id": "main", "kind": "page", "label": "Main", "icon": "home", "path": "/"}], "features": \#(features)}"#
-        return PageBridge(try Profile.decode(Data(json.utf8)).features)
+    private func bridge(_ features: String, talkButton: Bool = false) throws -> PageBridge {
+        let talk = talkButton ? #", {"id": "assistant", "kind": "talk", "label": "Assistant", "icon": "chat", "target": "assistant"}"# : ""
+        let json = #"{"viewer": 1, "name": "Example", "buttons": [{"id": "main", "kind": "page", "label": "Main", "icon": "home", "path": "/"}\#(talk)], "features": \#(features)}"#
+        return PageBridge(try Profile.decode(Data(json.utf8)))
     }
 
     private let speaking = #"{"channel": {"path": "/channel"}, "voice": {}, "bridge": {"alias": "ExampleShell"}}"#
@@ -28,7 +29,15 @@ final class PageBridgeTests: XCTestCase {
             XCTAssertEqual(silent.does, [], features)
         }
         let asked = try bridge(#"{"mic": {}, "screenshot": {}, "capture": {"upload": "/photos"}}"#)
-        XCTAssertEqual(asked.does, ["mic", "screenshot"], "a photo's end isn't given yet")
+        XCTAssertEqual(asked.does, ["mic", "screenshot"], "the app keeps no copy of a photo, so it asks for no end")
+    }
+
+    func testThePagesDontHearAMicButtonThatTalksToTheServer() throws {
+        let talking = try bridge(#"{"mic": {}, "talk": {"path": "/talk"}}"#, talkButton: true)
+        XCTAssertEqual(talking.does, [])
+        XCTAssertFalse(talking.script(origin: "https://example.org").contains("onmic"))
+        let nobody = try bridge(#"{"mic": {}, "talk": {"path": "/talk"}}"#)
+        XCTAssertEqual(nobody.does, ["mic"], "with no talk button, there's nobody to send a turn to")
     }
 
     func testOnlyTheServersOwnFramesHaveItBeforeTheirScriptsRun() async throws {

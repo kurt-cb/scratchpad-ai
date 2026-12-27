@@ -367,7 +367,7 @@ struct ServerView: View {
     }
 
     private var micModes: some View {
-        ForEach(MicMode.offered(host.profile.features.mic), id: \.self) { choice in
+        ForEach(MicMode.offered(host.profile), id: \.self) { choice in
             Button {
                 model.setMicMode(choice, for: host.pairing.id)
             } label: {
@@ -568,7 +568,7 @@ extension SettingsView {
             Section {
                 if let mode {
                     Picker("Mic", selection: Binding(get: { mode }, set: { model.setMicMode($0, for: id) })) {
-                        ForEach(MicMode.offered(host.profile.features.mic), id: \.self) { choice in
+                        ForEach(MicMode.offered(host.profile), id: \.self) { choice in
                             Label(choice.label, systemImage: choice.icon).tag(choice)
                         }
                     }

@@ -111,6 +111,8 @@ final class WebPagesTests: XCTestCase {
             var features = object["features"] as? [String: Any] ?? [:]
             features["bridge"] = ["alias": "ExampleShell"]
             features["mic"] = ["modes": ["mute", "ptt", "open"]]
+            features["talk"] = nil
+            object["buttons"] = (object["buttons"] as? [[String: Any]])?.filter { $0["kind"] as? String != "talk" }
             object["features"] = features
         }
         let pages = try host(paired, token: token)
@@ -125,10 +127,21 @@ final class WebPagesTests: XCTestCase {
             """) as? String
         XCTAssertEqual(given, #"[1,["mic","voice"],true,true]"#)
         _ = try await home.evaluateJavaScript("Viewer.onmic = function (s) { window.heard = s; }; true")
-        pages.micStates.say("ptt-up")
+        pages.mic = MicButton(mode: .open)
         try await until("the page told the mic's state") {
-            (try? await home.evaluateJavaScript("window.heard || ''")) as? String == "ptt-up"
+            (try? await home.evaluateJavaScript("window.heard || ''")) as? String == "open"
         }
+        pages.show("pictures")
+        XCTAssertEqual(pages.micHeard("pictures"), "open", "the page shown hears the mic")
+        try await until("the covered page told the mic isn't live") {
+            (try? await home.evaluateJavaScript("window.heard || ''")) as? String == "open-muted"
+        }
+        pages.mic = MicButton(mode: .ptt, held: true)
+        XCTAssertEqual(pages.micHeard("pictures"), "ptt-down")
+        XCTAssertEqual(pages.micHeard("home"), "ptt-up")
+        pages.show("home")
+        XCTAssertEqual(pages.micHeard("home"), "ptt-down")
+        XCTAssertEqual(pages.micHeard("pictures"), "ptt-up")
 
         let other = try ExampleServer.numbered(2).address
         _ = try await home.evaluateJavaScript("window.location.href = '\(other.origin)/'; 1")
@@ -438,6 +451,77 @@ final class WebPagesTests: XCTestCase {
         XCTAssertLessThan(pixel[1], 60, "the page as it was before: \(pixel)")
         let again = try await picture(home, "Viewer.screenshot({at: 'report'})")
         XCTAssertNil(again, "it's given once")
+        window.isHidden = true
+        pages.close()
+    }
+
+    func testTheReportsPictureIsOfThePageThatWasOnTheScreen() async throws {
+        let (first, token) = try await pairedWithExample()
+        var paired = first
+        paired.profileJSON = try changed(paired) { object, _ in
+            var features = object["features"] as? [String: Any] ?? [:]
+            features["screenshot"] = ["report_path": "/about"]
+            object["features"] = features
+        }
+        let pages = try host(paired, token: token)
+        await pages.prepared()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        func onScreen(_ id: String) async throws -> WKWebView {
+            let view = try XCTUnwrap(pages.view(id))
+            view.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+            window.rootViewController?.view.addSubview(view)
+            try await until("\(id) loaded") { pages.loaded.contains(id) }
+            return view
+        }
+        func paint(_ view: WKWebView, _ colour: String) async throws {
+            _ = try await view.evaluateJavaScript(
+                "document.documentElement.style.background = '\(colour)'; document.body.style.display = 'none'; true")
+        }
+        func reported(_ view: WKWebView) async throws -> [UInt8] {
+            let picture = try await picture(view, "Viewer.screenshot({at: 'report'})")
+            return try middle(try XCTUnwrap(picture))
+        }
+        let home = try await onScreen("home")
+        try await paint(home, "#ff0000")
+
+        pages.show("about")
+        let about = try await onScreen("about")
+        var pixel = try await reported(about)
+        XCTAssertGreaterThan(pixel[0], 200, "Home, as the report page opened: \(pixel)")
+        XCTAssertLessThan(pixel[2], 60, "Home, as the report page opened: \(pixel)")
+
+        pages.show("home")
+        try await paint(home, "#0000ff")
+        pages.show("about")
+        pixel = try await reported(about)
+        XCTAssertLessThan(pixel[0], 60, "Home, as the open report page was shown again: \(pixel)")
+        XCTAssertGreaterThan(pixel[2], 200, "Home, as the open report page was shown again: \(pixel)")
+
+        pages.show("pictures")
+        let beneath = try await onScreen("pictures")
+        try await paint(beneath, "#ff0000")
+        pages.show("home")
+        _ = try await beneath.evaluateJavaScript("window.location.href = '/about'; 1")
+        try await until("the page beneath at the report page") {
+            (try? await beneath.evaluateJavaScript("location.pathname + document.readyState")) as? String == "/aboutcomplete"
+        }
+        pixel = try await reported(beneath)
+        XCTAssertLessThan(pixel[0], 60, "the page on the screen, not the one beneath: \(pixel)")
+        XCTAssertGreaterThan(pixel[2], 200, "the page on the screen, not the one beneath: \(pixel)")
+
+        pages.show("home")
+        _ = try pages.show("pictures", path: "/pictures").get()
+        try await until("Pictures loaded again") { beneath.url?.path == "/pictures" && pages.loaded.contains("pictures") }
+        try await paint(beneath, "#ff0000")
+        pages.show("home")
+        _ = try pages.show("pictures", path: "/about").get()
+        try await until("the report page loaded") { beneath.url?.path == "/about" && pages.loaded.contains("pictures") }
+        pixel = try await reported(beneath)
+        XCTAssertLessThan(pixel[0], 60, "the page that was on the screen, not the kept one: \(pixel)")
+        XCTAssertGreaterThan(pixel[2], 200, "the page that was on the screen, not the kept one: \(pixel)")
         window.isHidden = true
         pages.close()
     }

@@ -302,6 +302,13 @@ struct Profile: Decodable, Equatable {
         return buttons.filter { if case .talk = $0.kind { return true }; return false }
     }
 
+    /// Who hears the mic button on the talk path: whoever the first talk button's turns go to. Nil when
+    /// there's no talk path or no talk button; then the pages hear the button through the bridge.
+    var micTarget: String? {
+        guard case let .talk(target, _)? = talks.first?.kind else { return nil }
+        return target
+    }
+
     /// The page the app opens on: the one marked `start`, else the first.
     var startPage: Button? {
         pages.first { if case let .page(_, _, start) = $0.kind { return start }; return false } ?? pages.first

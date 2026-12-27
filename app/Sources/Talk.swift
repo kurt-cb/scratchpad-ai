@@ -1,7 +1,7 @@
 import AVFoundation
 import Foundation
 
-/// The talk path: a talk button's turn, sent while the person talks, in parts of 16 kHz mono signed
+/// The talk path: a talk button's turn or the mic button's, sent while the person talks, in parts of 16 kHz mono signed
 /// 16-bit little-endian PCM. Each part is at most 64 KB, numbered from 0, and the last carries
 /// end=1. Only the person's press opens the mic, and the reply comes back as `play` on the channel.
 ///
@@ -110,7 +110,7 @@ final class TalkSender {
     }
 }
 
-/// The mic, open only while the person presses a talk button. It gives its sound as the talk path's
+/// The mic, open only while the person presses a talk button or the mic button. It gives its sound as the talk path's
 /// PCM, on the main actor.
 @MainActor
 final class Mic {
