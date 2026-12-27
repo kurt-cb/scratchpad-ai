@@ -586,6 +586,60 @@ final class WebPagesTests: XCTestCase {
         pages.close()
     }
 
+    func testAReportPageIsNeverGivenAPictureOfItself() async throws {
+        let (first, token) = try await pairedWithExample()
+        var paired = first
+        paired.profileJSON = try changed(paired) { object, _ in
+            var features = object["features"] as? [String: Any] ?? [:]
+            features["screenshot"] = ["report_path": "/about"]
+            object["features"] = features
+        }
+        let pages = try host(paired, token: token)
+        await pages.prepared()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        func place(_ id: String) throws -> WKWebView {
+            let view = try XCTUnwrap(pages.view(id))
+            view.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+            window.rootViewController?.view.addSubview(view)
+            return view
+        }
+        func paint(_ view: WKWebView, _ colour: String) async throws {
+            _ = try await view.evaluateJavaScript(
+                "document.documentElement.style.background = '\(colour)'; document.body.style.display = 'none'; true")
+        }
+        let home = try place("home")
+        try await until("Home loaded") { pages.loaded.contains("home") }
+        try await paint(home, "#ff0000")
+        pages.show("about")
+        let about = try place("about")
+        try await until("the report page loaded") { pages.loaded.contains("about") }
+        try await paint(about, "#0000ff")
+
+        // Another button, left before its page has loaded anything, then the report page's again.
+        pages.show("pictures")
+        try XCTUnwrap(pages.view("pictures")).stopLoading()
+        pages.show("about")
+        XCTAssertFalse(pages.loaded.contains("pictures"), "it was left before it loaded")
+        let given = try await picture(about, "Viewer.screenshot({at: 'report'})")
+        let pixel = try middle(try XCTUnwrap(given, "the last other page shown"))
+        XCTAssertGreaterThan(pixel[0], 200, "Home, not the report page itself: \(pixel)")
+        XCTAssertLessThan(pixel[2], 60, "Home, not the report page itself: \(pixel)")
+
+        // The page shown at the report page too: the last page shown that isn't.
+        _ = try pages.show("pictures", path: "/about").get()
+        let pictures = try place("pictures")
+        try await until("the report page loaded there too") { pictures.url?.path == "/about" && pages.loaded.contains("pictures") }
+        let other = try await picture(pictures, "Viewer.screenshot({at: 'report'})")
+        let there = try middle(try XCTUnwrap(other, "the last page shown that isn't the report page"))
+        XCTAssertGreaterThan(there[0], 200, "Home, not the other report page: \(there)")
+        XCTAssertLessThan(there[2], 60, "Home, not the other report page: \(there)")
+        window.isHidden = true
+        pages.close()
+    }
+
     func testAReportsPictureIsTakenOnlyAsItsPageOpens() {
         func move(_ from: String?, _ to: String, _ report: String? = "/report") -> ReportGrabs.Move {
             ReportGrabs.move(from: from, to: to, report: report)

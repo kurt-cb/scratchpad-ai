@@ -374,7 +374,7 @@ that name too.
 | `does` | what this app gives this server's pages: `"mic"`, `"screenshot"`, `"voice"`, `"uploaded"` |
 | `onmic = function (state)` | the mic button, where its sound doesn't go to the talk path: `"mute"`, `"ptt-down"`, `"ptt-up"`, `"open"`, `"open-muted"`; called with the state now once it's set, then at each change |
 | `screenshot()` | a Promise of what the app shows now, as a PNG data URL, without its bar; refused when the app isn't in front |
-| `screenshot({at: "report"})` | a Promise of the picture of the page on the screen, taken just before `screenshot.report_path` opened or was shown, once, or null |
+| `screenshot({at: "report"})` | a Promise of the picture of the page on the screen, taken just before `screenshot.report_path` opened or was shown, once, or null; never of the report page itself |
 | `uploaded(name)` | tells the app that a file it gave the page (a photo just taken) has been sent, so it deletes its own copy; an app that keeps no copy, as on the iPad, leaves it out |
 | `playsVoice` | `true` when the app plays the server's lines itself, so the page doesn't play them again |
 

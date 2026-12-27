@@ -88,13 +88,14 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     @Published var shown: String {
         didSet {
             if oldValue != shown, let before = views[oldValue], arrived[ObjectIdentifier(before)] != nil {
-                shownBefore = oldValue
+                shownBefore.removeAll { $0 == oldValue }
+                shownBefore.append(oldValue)
             }
             tellMic()
         }
     }
-    /// The last page button shown before this one whose page had loaded something.
-    private var shownBefore: String?
+    /// The page buttons shown before this one whose page had loaded something, the last one last.
+    private var shownBefore: [String] = []
     @Published private(set) var opened: [String] = []
     @Published var words: ViewerError?
     @Published private(set) var icons: [String: UIImage] = [:]
@@ -200,7 +201,7 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
                 ?? start.flatMap({ pairing.address.url($0)?.path }),
               ReportGrabs.move(from: nil, to: going, report: profile.features.screenshot?.reportPath) == .opens
         else { return }
-        let source = seen(before)
+        let source = seen(before, by: view)
         grabs.hold(Task { [weak self] in await self?.taken(of: source) }, for: page)
         if loading { pictured.insert(page) }
     }
@@ -473,11 +474,17 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         }
     }
 
-    /// The page on the screen while a page button is shown: its own, or while that has loaded nothing,
-    /// the one shown before it.
-    private func seen(_ id: String) -> WKWebView? {
-        if let view = views[id], arrived[ObjectIdentifier(view)] != nil { return view }
-        return shownBefore.flatMap { views[$0] }
+    /// The page to picture for a report page while a page button is shown: the button's own, or the
+    /// last one shown before it that can be. One that has loaded nothing can't be, nor one at the
+    /// report page, nor `opening`, the page the picture is for as it's shown.
+    private func seen(_ id: String, by opening: WKWebView? = nil) -> WKWebView? {
+        let report = profile.features.screenshot?.reportPath
+        for button in [id] + shownBefore.reversed() {
+            guard let view = views[button], view !== opening, let at = arrived[ObjectIdentifier(view)],
+                  ReportGrabs.move(from: nil, to: at, report: report) != .opens else { continue }
+            return view
+        }
+        return nil
     }
 
     /// A page's picture, or nil: a page that has loaded nothing has nothing to picture.

@@ -131,7 +131,9 @@ needed to change it.
   - `does` lists `screenshot`, and a page can ask for `screenshot()`, when the profile has
     `screenshot`. It's the page shown, as a PNG. Just before the profile's
     `report_path` opens or is shown, the app pictures the page on the screen, and
-    `screenshot({at: "report"})` gives it to the report page, once. It's let go when the page leaves.
+    `screenshot({at: "report"})` gives it to the report page, once. It's never the
+    report page itself: with that on the screen, or a page not loaded yet, it's the last other
+    page shown. It's let go when the page leaves.
   - It has no `uploaded()`: WebKit gives a page its photo itself, and the app keeps no copy.
   - Each frame of the server's has it before its own scripts run. A frame of another origin has none,
     nor does a sandboxed one or a page reached by a redirect off the server.
