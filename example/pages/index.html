@@ -20,18 +20,11 @@
 <!-- the device's context -->
 <p>Press Pictures or About to see the other pages, or hold Assistant and talk: the server answers aloud.</p>
 <p id="in-app"></p>
-<p id="mic"></p>
 <script>
   // The app gives the server's pages its bridge as window.Viewer; a browser doesn't.
   document.getElementById('in-app').textContent = window.Viewer
     ? 'Shown in the app (bridge version ' + window.Viewer.bridge + ').'
     : 'Shown in a browser, not in the app.';
-  // The app's mic button tells the page its state. This page only shows it.
-  if (window.Viewer && window.Viewer.does.includes('mic')) {
-    window.Viewer.onmic = function (state) {
-      document.getElementById('mic').textContent = 'The mic button says ' + state + '.';
-    };
-  }
 </script>
 </body>
 </html>

@@ -110,6 +110,7 @@ final class WebPagesTests: XCTestCase {
         paired.profileJSON = try changed(paired) { object, _ in
             var features = object["features"] as? [String: Any] ?? [:]
             features["bridge"] = ["alias": "ExampleShell"]
+            features["mic"] = ["modes": ["mute", "ptt", "open"]]
             object["features"] = features
         }
         let pages = try host(paired, token: token)
@@ -123,10 +124,10 @@ final class WebPagesTests: XCTestCase {
             JSON.stringify([Viewer.bridge, Viewer.does, Viewer.playsVoice, window.ExampleShell === window.Viewer])
             """) as? String
         XCTAssertEqual(given, #"[1,["mic","voice"],true,true]"#)
+        _ = try await home.evaluateJavaScript("Viewer.onmic = function (s) { window.heard = s; }; true")
         pages.micStates.say("ptt-up")
         try await until("the page told the mic's state") {
-            (try? await home.evaluateJavaScript("document.getElementById('mic').textContent")) as? String
-                == "The mic button says ptt-up."
+            (try? await home.evaluateJavaScript("window.heard || ''")) as? String == "ptt-up"
         }
 
         let other = try ExampleServer.numbered(2).address
