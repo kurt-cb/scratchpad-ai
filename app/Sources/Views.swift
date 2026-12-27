@@ -251,6 +251,8 @@ struct ServerView: View {
     /// The talk button under the finger now: one press is one turn, however the finger moves, and
     /// the turn ends when the press does, a press the system cancels included.
     @GestureState private var pressing: String?
+    /// Whether the mic button is under the finger now.
+    @GestureState private var pressingMic = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -322,6 +324,58 @@ struct ServerView: View {
         }
     }
 
+    /// The mic button, by its mode: held for push to talk, tapped to mute an open mic and back, and
+    /// when muted, tapped for the modes. The arrow beside it opens the modes in any mode.
+    @ViewBuilder
+    private func micButton(_ mic: MicButton) -> some View {
+        let face = VStack(spacing: 2) {
+            Image(systemName: mic.icon)
+            Text(mic.label).font(.caption).lineLimit(1)
+        }
+        .frame(minWidth: 64, minHeight: 44)
+        .foregroundStyle(mic.live ? accent : tint)
+        HStack(spacing: 0) {
+            switch mic.mode {
+            case .mute:
+                Menu { micModes } label: { face }
+                    .accessibilityIdentifier("mic")
+                    .accessibilityValue(mic.label)
+            case .ptt:
+                face
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0).updating($pressingMic) { _, now, _ in now = true })
+                    .onChange(of: pressingMic) { _, down in model.holdMic(down) }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityIdentifier("mic")
+                    .accessibilityValue(mic.live ? "Talking" : "")
+            case .open:
+                Button { model.tapMic() } label: { face }
+                    .accessibilityIdentifier("mic")
+                    .accessibilityValue(mic.live ? "On" : "Muted")
+            }
+            if mic.mode != .mute {
+                Menu { micModes } label: {
+                    Image(systemName: "chevron.up")
+                        .frame(minWidth: 44, minHeight: 44)
+                        .foregroundStyle(tint)
+                }
+                .accessibilityIdentifier("mic-modes")
+                .accessibilityLabel("Mic modes")
+            }
+        }
+    }
+
+    private var micModes: some View {
+        ForEach(MicMode.offered(host.profile.features.mic), id: \.self) { choice in
+            Button {
+                model.setMicMode(choice, for: host.pairing.id)
+            } label: {
+                Label(choice.label, systemImage: choice.icon)
+            }
+        }
+    }
+
     private var bar: some View {
         HStack(spacing: 4) {
             ForEach(host.profile.pages) { button in
@@ -341,25 +395,8 @@ struct ServerView: View {
             ForEach(host.profile.talks) { button in
                 talkButton(button)
             }
-            if let mode = model.micMode(host.pairing.id, profile: host.profile) {
-                Menu {
-                    ForEach(MicMode.offered(host.profile.features.mic), id: \.self) { choice in
-                        Button {
-                            model.setMicMode(choice, for: host.pairing.id)
-                        } label: {
-                            Label(choice.label, systemImage: choice.icon)
-                        }
-                    }
-                } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: mode.icon)
-                        Text("Mic").font(.caption)
-                    }
-                    .frame(minWidth: 64, minHeight: 44)
-                    .foregroundStyle(tint)
-                }
-                .accessibilityIdentifier("mic")
-                .accessibilityValue(mode.label)
+            if let mic = model.micButton(host.pairing.id, profile: host.profile) {
+                micButton(mic)
             }
             if host.profile.features.voice != nil {
                 let on = model.speakerOn(host.pairing.id)

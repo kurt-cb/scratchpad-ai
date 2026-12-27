@@ -49,6 +49,9 @@ final class AppModel: ObservableObject {
     private var talking: TalkSender?
     /// The talk button held now, by its id.
     @Published private(set) var talkingTo: String?
+    /// Whether the mic button is held, and whether the app is behind another.
+    @Published private(set) var micHeld = false
+    private var away = false
     private var voice: VoicePlayer?
     /// Gives the iPad's sound back, once no line has its turn and no mic runs:
     /// `SoundSession.giveBack`, unless a test gives its own.
@@ -124,6 +127,8 @@ final class AppModel: ObservableObject {
         store.current = id
         let host = PageHost(pairing: pairing, profile: profile, token: token, stopped: stopped)
         openHost = host
+        micHeld = false
+        tellPages()
         host.start()
         startChannel(pairing, profile: profile, token: token)
         if asking {
@@ -133,6 +138,8 @@ final class AppModel: ObservableObject {
 
     /// The app came back to the foreground: the open pairing's server is asked again, as at a start.
     func cameForward() {
+        away = false
+        tellPages()
         guard let pairing = openHost?.pairing, let token = store.token(for: pairing.id) else { return }
         channel?.start()
         ask(pairing, token: token)
@@ -140,6 +147,9 @@ final class AppModel: ObservableObject {
 
     /// The app went to the background: the channel stops asking until it's in front again.
     func wentAway() {
+        away = true
+        micHeld = false
+        tellPages()
         talkReleased()
         channel?.stop()
     }
@@ -167,11 +177,45 @@ final class AppModel: ObservableObject {
         return MicMode.first(profile.features.mic)
     }
 
-    /// The person chose the mic's mode for a pairing. No command changes it.
+    /// The mic button as it is for a pairing, or nil when its profile has none. An open mic the person
+    /// hasn't chosen starts muted: only the person's press opens the mic.
+    func micButton(_ id: UUID, profile: Profile) -> MicButton? {
+        guard let mode = micMode(id, profile: profile) else { return nil }
+        let muted = defaults.object(forKey: "viewer.mic-muted.\(id.uuidString)") as? Bool ?? true
+        return MicButton(mode: mode, held: micHeld && openHost?.pairing.id == id, openMuted: muted, inFront: !away)
+    }
+
+    /// The person chose the mic's mode for a pairing, open mic unmuted. No command changes it.
     func setMicMode(_ mode: MicMode, for id: UUID) {
         objectWillChange.send()
         defaults.set(mode.rawValue, forKey: "viewer.mic.\(id.uuidString)")
-        if openHost?.pairing.id == id { tellState() }
+        defaults.set(mode != .open, forKey: "viewer.mic-muted.\(id.uuidString)")
+        guard openHost?.pairing.id == id else { return }
+        micHeld = false
+        tellPages()
+        tellState()
+    }
+
+    /// The person holds the mic button, or lets it go. Only push to talk is held.
+    func holdMic(_ down: Bool) {
+        guard let host = openHost, micMode(host.pairing.id, profile: host.profile) == .ptt else { return }
+        micHeld = down && !away
+        tellPages()
+    }
+
+    /// The person tapped the mic button in open mic: it's muted, or live again.
+    func tapMic() {
+        guard let host = openHost, let button = micButton(host.pairing.id, profile: host.profile),
+              button.mode == .open else { return }
+        objectWillChange.send()
+        defaults.set(!button.openMuted, forKey: "viewer.mic-muted.\(host.pairing.id.uuidString)")
+        tellPages()
+    }
+
+    /// Tells the open pairing's pages the mic button's state.
+    private func tellPages() {
+        guard let host = openHost, let button = micButton(host.pairing.id, profile: host.profile) else { return }
+        host.micStates.say(button.state)
     }
 
     /// What the open pairing shows now, as the channel's `state` event.
@@ -462,6 +506,7 @@ final class AppModel: ObservableObject {
         capturing = nil
         openHost?.close()
         openHost = nil
+        micHeld = false
         settingsSheet = false
     }
 

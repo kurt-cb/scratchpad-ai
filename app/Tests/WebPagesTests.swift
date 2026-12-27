@@ -122,7 +122,12 @@ final class WebPagesTests: XCTestCase {
             window.Viewer.playsVoice = false;
             JSON.stringify([Viewer.bridge, Viewer.does, Viewer.playsVoice, window.ExampleShell === window.Viewer])
             """) as? String
-        XCTAssertEqual(given, #"[1,["voice"],true,true]"#)
+        XCTAssertEqual(given, #"[1,["mic","voice"],true,true]"#)
+        pages.micStates.say("ptt-up")
+        try await until("the page told the mic's state") {
+            (try? await home.evaluateJavaScript("document.getElementById('mic').textContent")) as? String
+                == "The mic button says ptt-up."
+        }
 
         let other = try ExampleServer.numbered(2).address
         _ = try await home.evaluateJavaScript("window.location.href = '\(other.origin)/'; 1")

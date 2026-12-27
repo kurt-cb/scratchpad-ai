@@ -28,7 +28,7 @@ final class PageBridgeTests: XCTestCase {
             XCTAssertEqual(silent.does, [], features)
         }
         let asked = try bridge(#"{"mic": {}, "screenshot": {}, "capture": {"upload": "/photos"}}"#)
-        XCTAssertEqual(asked.does, [], "the mic, a page's screenshot and a photo's end aren't given yet")
+        XCTAssertEqual(asked.does, ["mic"], "a page's screenshot and a photo's end aren't given yet")
     }
 
     func testOnlyTheServersOwnFramesHaveItBeforeTheirScriptsRun() async throws {
@@ -80,6 +80,92 @@ final class PageBridgeTests: XCTestCase {
         other.stop()
     }
 
+    // -- the mic button's states ---------------------------------------------------------------------
+
+    func testEveryFrameOfTheServersThatSetsOnmicHearsEachStateInOrder() async throws {
+        let server = try LoopbackPages([
+            "/": .page(Self.hears("main") + """
+                <iframe src="/framed"></iframe>
+                <iframe src="/boxed" sandbox="allow-scripts"></iframe>
+                """),
+            "/framed": .page(Self.hears("own")),
+            "/boxed": .page(Self.asksAnyway("boxed")),
+        ])
+        let origin = try await server.start()
+        let told = Told(), mic = MicStates()
+        mic.say("mute")
+        mic.say("ptt-up")
+        let view = try page(told, origin: origin, mic: mic)
+        view.load(URLRequest(url: try XCTUnwrap(URL(string: "\(origin)/"))))
+        try await until("both frames told the state now, and the sandboxed one refused", told) { $0.count >= 3 }
+        XCTAssertEqual(told.words.sorted(), ["boxed: refused", "main: ptt-up", "own: ptt-up"])
+        mic.say("ptt-down")
+        mic.say("ptt-down")
+        mic.say("ptt-up")
+        try await until("the press told", told) { $0.count >= 7 }
+        for name in ["main", "own"] {
+            XCTAssertEqual(told.words.filter { $0.hasPrefix(name) }, ["ptt-up", "ptt-down", "ptt-up"].map { "\(name): \($0)" })
+        }
+
+        _ = try await view.evaluateJavaScript("window.Viewer.onmic = function (s) { webkit.messageHandlers.told.postMessage('again: ' + s); }; 1")
+        try await until("a new onmic told the state now", told) { $0.contains("again: ptt-up") }
+        _ = try await view.evaluateJavaScript("window.Viewer.onmic = null; 1")
+        mic.say("open")
+        try await until("the frame told", told) { $0.last == "own: open" }
+        XCTAssertFalse(told.words.contains("again: open"), "a page that took its onmic away isn't told")
+        mic.end()
+        server.stop()
+    }
+
+    func testAPageLoadedAgainHearsTheStateNowAndNoneBeforeIt() async throws {
+        let server = try LoopbackPages(["/": .page(Self.hears("main"))])
+        let origin = try await server.start()
+        let told = Told(), mic = MicStates()
+        mic.say("open")
+        let view = try page(told, origin: origin, mic: mic)
+        view.load(URLRequest(url: try XCTUnwrap(URL(string: "\(origin)/"))))
+        try await until("the page told", told) { $0.count >= 1 }
+        mic.say("open-muted")
+        try await until("the change told", told) { $0.count >= 2 }
+        view.reload()
+        try await until("the page told again", told) { $0.count >= 3 }
+        mic.say("open")
+        try await until("the next change told", told) { $0.count >= 4 }
+        XCTAssertEqual(told.words, ["main: open", "main: open-muted", "main: open-muted", "main: open"])
+        mic.end()
+        server.stop()
+    }
+
+    func testAProfileWithNoMicGivesNoOnmic() throws {
+        XCTAssertFalse(try bridge(speaking).script(origin: "https://example.org").contains("onmic"))
+        XCTAssertTrue(try bridge(#"{"mic": {}}"#).script(origin: "https://example.org").contains("onmic"))
+    }
+
+    func testAnotherOriginIsNotAnswered() {
+        XCTAssertTrue(MicAnswers.same("https://example.org:8443", scheme: "https", host: "example.org", port: 8443))
+        XCTAssertTrue(MicAnswers.same("https://example.org", scheme: "https", host: "example.org", port: 0))
+        XCTAssertTrue(MicAnswers.same("https://[fd00::1]:8443", scheme: "https", host: "fd00::1", port: 8443))
+        XCTAssertFalse(MicAnswers.same("https://example.org:8443", scheme: "https", host: "example.org", port: 0))
+        XCTAssertFalse(MicAnswers.same("https://example.org", scheme: "http", host: "example.org", port: 0))
+        XCTAssertFalse(MicAnswers.same("https://example.org", scheme: "https", host: "other.example", port: 0))
+        XCTAssertFalse(MicAnswers.same("https://example.org", scheme: "", host: "", port: 0))
+    }
+
+    func testAPageThatAsksLateIsGivenTheStatesItMissed() async {
+        let mic = MicStates()
+        for n in 1...20 { mic.say("state \(n)") }
+        let first = await mic.next(after: nil)
+        XCTAssertEqual(first?["seen"] as? Int, 20)
+        XCTAssertEqual(first?["states"] as? [String], ["state 20"])
+        let missed = await mic.next(after: 18)
+        XCTAssertEqual(missed?["states"] as? [String], ["state 19", "state 20"])
+        let long = await mic.next(after: 1)
+        XCTAssertEqual((long?["states"] as? [String])?.count, MicStates.most)
+        mic.end()
+        let over = await mic.next(after: 20)
+        XCTAssertNil(over)
+    }
+
     // -- the pieces ----------------------------------------------------------------------------------
 
     /// A page's own first script, which tells the test whether its frame has the bridge.
@@ -88,13 +174,27 @@ final class PageBridgeTests: XCTestCase {
             + "'\(name): ' + typeof window.Viewer + ' ' + typeof window.ExampleShell)</script>"
     }
 
-    /// A web view with the bridge for `origin` and nothing else of the app's.
-    private func page(_ told: Told, origin: String) throws -> WKWebView {
+    /// A page that tells the test each state its `onmic` is called with.
+    private static func hears(_ name: String) -> String {
+        "<!DOCTYPE html><script>window.Viewer.onmic = function (s) {"
+            + " webkit.messageHandlers.told.postMessage('\(name): ' + s); };</script>"
+    }
+
+    /// A page that asks the app for the mic's states past the bridge, and tells whether it was answered.
+    private static func asksAnyway(_ name: String) -> String {
+        "<!DOCTYPE html><script>webkit.messageHandlers.\(PageBridge.micMessages).postMessage(null).then("
+            + "function () { webkit.messageHandlers.told.postMessage('\(name): answered'); },"
+            + "function () { webkit.messageHandlers.told.postMessage('\(name): refused'); });</script>"
+    }
+
+    /// A web view with the bridge for `origin` and nothing else of the app's; with `mic`, a profile's
+    /// that has the mic.
+    private func page(_ told: Told, origin: String, mic: MicStates? = nil) throws -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.add(told, name: "told")
-        configuration.userContentController.addUserScript(WKUserScript(
-            source: try bridge(speaking).script(origin: origin), injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        try bridge(mic == nil ? speaking : #"{"mic": {}}"#)
+            .give(to: configuration.userContentController, origin: origin, mic: mic ?? MicStates())
         return WKWebView(frame: CGRect(x: 0, y: 0, width: 600, height: 600), configuration: configuration)
     }
 
