@@ -218,11 +218,11 @@ Every other path comes from the profile.
 |---|---|
 | `channel` | asks `path` for commands, and posts its events there (section 3) |
 | `device_cookie` | gives the token as the cookie `name` to `paths` only, up to 16 |
-| `mic` | shows the mic button with these `modes` (mute, push to talk, open), starting at `start` the first time; the pages hear it through the bridge |
+| `mic` | shows the mic button with these `modes` (mute, push to talk, open), starting at `start` the first time; its sound goes to the talk path where there is one (section 4), else the pages hear it through the bridge |
 | `talk` | sends a talk button's turns to `path` (section 4) |
 | `voice` | plays the channel's `play` commands, and shows the speaker switch; with `background`, goes on asking with the screen off where the platform lets it |
 | `capture` | takes the channel's `capture` commands, and sends the photo to `upload` (section 6), at most `max_mb` |
-| `screenshot` | takes the channel's `screenshot` commands and the pages' `screenshot()`; grabs the screen just before it shows `report_path` |
+| `screenshot` | takes the channel's `screenshot` commands and the pages' `screenshot()`; pictures the page on the screen just before it shows `report_path` |
 | `bridge` | gives the page bridge a second name, `alias` |
 | `blocked_log` | posts each address it stopped, and why, to `path` |
 | `finder` | keeps the server's own addresses from `addresses`, to find it when its address changes |
@@ -355,6 +355,13 @@ A talk button's turn goes to the profile's `talk.path`, in parts, while the pers
 - A part out of order is refused with `409`, and the app ends the turn.
 - Only the person's press opens the mic.
 
+**The mic button's sound goes the same way,** wherever the profile has `talk` and a talk button.
+- Each hold is a turn, to the first talk button's `target`. The pages hear nothing of it.
+- The button offers mute and push to talk there, and no open mic. A turn is answered once it ends, and
+  an open mic has no end. A profile that asks for open mic there gets the other two.
+- With no talk path, or no talk button to name a target, the pages hear the button through the
+  bridge's `onmic` instead (section 5).
+
 ## 5. The page bridge
 
 The app gives the server's pages one object, **`window.Viewer`**. It's given only to frames of the
@@ -365,18 +372,22 @@ that name too.
 |---|---|
 | `bridge` | `1`, the bridge's version |
 | `does` | what this app gives this server's pages: `"mic"`, `"screenshot"`, `"voice"`, `"uploaded"` |
-| `onmic = function (state)` | the mic button: `"mute"`, `"ptt-down"`, `"ptt-up"`, `"open"`, `"open-muted"`; called with the state now once it's set, then at each change |
+| `onmic = function (state)` | the mic button, where its sound doesn't go to the talk path: `"mute"`, `"ptt-down"`, `"ptt-up"`, `"open"`, `"open-muted"`; called with the state now once it's set, then at each change |
 | `screenshot()` | a Promise of what the app shows now, as a PNG data URL, without its bar; refused when the app isn't in front |
-| `screenshot({at: "report"})` | a Promise of the grab taken just before `screenshot.report_path` opened, once, or null |
-| `uploaded(name)` | tells the app that a file it gave the page (a photo just taken) has been sent, so it deletes its own copy |
+| `screenshot({at: "report"})` | a Promise of the picture of the page on the screen, taken just before `screenshot.report_path` opened or was shown, once, or null |
+| `uploaded(name)` | tells the app that a file it gave the page (a photo just taken) has been sent, so it deletes its own copy; an app that keeps no copy, as on the iPad, leaves it out |
 | `playsVoice` | `true` when the app plays the server's lines itself, so the page doesn't play them again |
 
 A page checks `bridge` and `does`, never the app's version.
 
-The mic button only tells the pages its state: a page that listens uses the platform's own means, with
-its own prompt. Every page of the server's that sets `onmic` hears it, shown or kept beneath. Behind
-another app the button is never live: the pages hear `"ptt-up"` or `"open-muted"`. An open mic is muted
-until the person has chosen it or tapped it, even when the profile starts there.
+**`onmic` is for a server with no talk path.** Where the mic button's sound goes to the talk path
+(section 4), `does` has no `"mic"`, and `onmic` is never called.
+
+Through `onmic` the button only tells a page its state: a page that listens uses the platform's own
+means, with its own prompt. Only the page that's shown hears the button live. A page kept beneath, or
+under one of the app's own screens, or behind another app, hears `"ptt-up"` or `"open-muted"`: a page
+nobody sees never listens. An open mic is muted until the person has chosen it or tapped it, even when
+the profile starts there.
 
 ## 6. The features' own requests
 

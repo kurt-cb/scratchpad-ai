@@ -111,9 +111,12 @@ needed to change it.
     the arrow beside the button opens them in the other two. Settings has them too.
   - The mode is kept per pairing, starts at the profile's `start` the first time, and only the person
     changes it. An open mic the person hasn't chosen or tapped is muted.
-  - The button records nothing itself. It tells the server's pages its state, through `onmic`, and a
-    page that listens does so by WebKit's own means, after the iPad has asked the person. Behind
-    another app, the pages hear that it's not live.
+  - With a talk path and a talk button in the profile, each hold is a turn on the talk path, to the
+    first talk button's target. There's no open mic then.
+  - Otherwise the button records nothing itself. It tells the server's pages its state, through
+    `onmic`, and a page that listens does so by WebKit's own means, after the iPad has asked the
+    person. Only the page shown hears it live: a page beneath, or under one of the app's own screens,
+    or behind another app, hears that it's not.
   - The channel's `state` event says the mode, the speaker switch, the page shown and its path,
     after each hello and at most once a second when one changes.
 - **Gives the server's pages the page bridge,** `window.Viewer`, and under the profile's
@@ -121,12 +124,14 @@ needed to change it.
   - It has `bridge`, `does` and `playsVoice`, which a page can't change. `does` lists `voice`, and
     `playsVoice` is true, when the profile has `channel` and `voice`. The speaker switch doesn't
     change them. A member the app doesn't give yet isn't there.
-  - `does` lists `mic`, and a page can set `onmic`, when the profile has `mic`. Every page that sets it
-    hears the button's state then, and at each change, in order.
+  - `does` lists `mic`, and a page can set `onmic`, when the profile has `mic` and the
+    button's sound doesn't go to the talk path. A page that sets it hears the button's state then,
+    and at each change, in order.
   - `does` lists `screenshot`, and a page can ask for `screenshot()`, when the profile has
-    `screenshot`. It's the page shown, as a PNG. Just before a page opens the profile's
-    `report_path`, the app takes its picture, and `screenshot({at: "report"})` gives it to that page,
-    once. It's let go when the page leaves.
+    `screenshot`. It's the page shown, as a PNG. Just before the profile's
+    `report_path` opens or is shown, the app pictures the page on the screen, and
+    `screenshot({at: "report"})` gives it to the report page, once. It's let go when the page leaves.
+  - It has no `uploaded()`: WebKit gives a page its photo itself, and the app keeps no copy.
   - Each frame of the server's has it before its own scripts run. A frame of another origin has none,
     nor does a sandboxed one or a page reached by a redirect off the server.
 - **Says in words** every refusal a server gives, and every address it stops a page going to.
@@ -137,7 +142,7 @@ needed to change it.
 
 **Not yet:**
 - the channel's `overlay` and `view`;
-- the page bridge's `uploaded()`;
+- open mic on the talk path;
 - looking for a paired server by Bonjour again when its address changes;
 - removing a forgotten pairing's web data store at once while another pairing's page loads. WebKit
   may keep the store until the next start, which removes it, and the app says so meanwhile.

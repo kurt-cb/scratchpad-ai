@@ -13,7 +13,7 @@ import WebKit
 ///
 /// A page that sets `onmic` is told the mic button's state then, and at each change after. It asks the
 /// app for the next state and the app answers when there's one, so an answer reaches the document that
-/// asked, and no other.
+/// asked, and no other. Where the button's sound goes to the server's talk path, there's no `onmic`.
 ///
 /// References: docs/DESIGN.md, section 5
 struct PageBridge: Equatable {
@@ -32,9 +32,11 @@ struct PageBridge: Equatable {
     private var givesMic: Bool { does.contains("mic") }
     private var givesPictures: Bool { does.contains("screenshot") }
 
-    init(_ features: Profile.Features) {
+    init(_ profile: Profile) {
+        let features = profile.features
         playsVoice = features.playsVoice
-        does = [("mic", !MicMode.offered(features.mic).isEmpty), ("screenshot", features.screenshot != nil),
+        let hearsMic = profile.micTarget == nil && !MicMode.offered(profile).isEmpty
+        does = [("mic", hearsMic), ("screenshot", features.screenshot != nil),
                 ("voice", playsVoice)].filter { $0.1 }.map { $0.0 }
         alias = features.bridge?.alias
     }
@@ -152,8 +154,8 @@ struct PageBridge: Equatable {
     }
 }
 
-/// The mic button's states, for the pages that ask: each is numbered, and a page is given those after
-/// the last it saw, in order, or waits for the next.
+/// The mic button's states as one web view hears them, for its documents that ask: each is numbered, and
+/// a document is given those after the last it saw, in order, or waits for the next.
 @MainActor
 final class MicStates {
     /// How many states are kept for a page that asks late. An older one no longer matters to it.

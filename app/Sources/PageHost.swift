@@ -85,7 +85,9 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     let stopped: StoppedLog
     let store: WKWebsiteDataStore
 
-    @Published var shown: String
+    @Published var shown: String {
+        didSet { tellMic() }
+    }
     @Published private(set) var opened: [String] = []
     @Published var words: ViewerError?
     @Published private(set) var icons: [String: UIImage] = [:]
@@ -95,14 +97,18 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     /// The server's note over the page shown, until it's tapped or its seconds are over.
     @Published private(set) var note: Note?
     private var noteEnds: Task<Void, Never>?
-    /// The mic button's states, as the pages hear them.
-    let micStates = MicStates()
+    /// The mic button now, which only the page shown hears as live. Nil when the profile has none.
+    var mic: MicButton? {
+        didSet { tellMic() }
+    }
+    /// The mic button's states as each web view hears them.
+    private var micStates: [ObjectIdentifier: MicStates] = [:]
     /// The pictures taken as a report page opened, each for that page's own asking.
     private var grabs = ReportGrabs()
     /// The path each web view last arrived at. Its own URL is already the next one while it loads.
     private var arrived: [ObjectIdentifier: String] = [:]
-    /// The page button shown before this one, by its id.
-    private var shownBefore: String?
+    /// The web views on their way to the report page whose picture was taken as they were shown.
+    private var pictured: Set<ObjectIdentifier> = []
 
     private var views: [String: WKWebView] = [:]
     /// The server's own pages shown in a section of Settings or About, by path.
@@ -169,13 +175,41 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 
     /// Show a page button's page, loading it the first time.
     func show(_ id: String) {
+        let kept = views[id] != nil
         open(id)
-        nowShown(id)
+        nowShown(id, at: nil, loading: !kept)
     }
 
-    private func nowShown(_ id: String) {
-        if id != shown { shownBefore = shown }
+    /// A page button's page is the one shown now, at `path`, or where it was. When that's the report
+    /// page, the page it takes the place of is pictured for it. `loading` is whether it still has to
+    /// go there.
+    private func nowShown(_ id: String, at path: String?, loading: Bool) {
+        let before = shown
         shown = id
+        guard id != before, let view = views[id] else { return }
+        let page = ObjectIdentifier(view)
+        let start = profile.pages.first { $0.id == id }?.path
+        guard let going = path.flatMap({ pairing.address.url($0)?.path }) ?? arrived[page]
+                ?? start.flatMap({ pairing.address.url($0)?.path }),
+              ReportGrabs.move(from: nil, to: going, report: profile.features.screenshot?.reportPath) == .opens
+        else { return }
+        let source = views[before]
+        grabs.hold(Task { [weak self] in await self?.taken(of: source) }, for: page)
+        if loading { pictured.insert(page) }
+    }
+
+    /// Tells each web view the mic button's state, as it hears it.
+    private func tellMic() {
+        guard let mic else { return }
+        let seen = views[shown]
+        for view in Array(views.values) + Array(sections.values) {
+            micStates[ObjectIdentifier(view)]?.say(view === seen ? mic.state : mic.unseen.state)
+        }
+    }
+
+    /// The mic button's state as a page button's page last heard it.
+    func micHeard(_ id: String) -> String? {
+        views[id].flatMap { micStates[ObjectIdentifier($0)]?.latest }
     }
 
     /// The channel's `show`: a page button's page shown and, with a path on the server, taken there.
@@ -197,7 +231,7 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
             loaded.remove(id)
             view.load(URLRequest(url: url))
         }
-        nowShown(id)
+        nowShown(id, at: path, loading: kept == nil || path != nil)
         if let path { return .success(path) }
         if let now = kept?.url?.path, now.hasPrefix("/") { return .success(now) }
         return .success(start)
@@ -261,7 +295,6 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         closed = true
         preparing?.cancel()
         dismissNote()
-        micStates.end()
         for id in Array(views.keys) {
             takeDown(id)
         }
@@ -281,6 +314,7 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         guard ready, !closed, Profile.isServerPath(path), let url = pairing.address.url(path) else { return nil }
         let view = makeView(named: "section-\(path)")
         sections[path] = view
+        tellMic()
         view.load(URLRequest(url: url))
         return view
     }
@@ -288,10 +322,11 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     /// Take a newer profile, and the pairing that holds it, without making the pages again. The bar
     /// becomes the new profile's. A page is loaded again only when its button's path, keep or start,
     /// or its own revision, changed, and a page whose button is gone is taken down; the others are
-    /// kept as they are. False when the change needs the pages made again: another version, or
-    /// other features.
+    /// kept as they are. False when the change needs the pages made again: another version, other
+    /// features, or a mic button that sends its sound another way.
     func take(_ newer: Profile, from held: Pairing) -> Bool {
-        guard !closed, newer.viewer == profile.viewer, newer.features == profile.features else { return false }
+        guard !closed, newer.viewer == profile.viewer, newer.features == profile.features,
+              (newer.micTarget == nil) == (profile.micTarget == nil) else { return false }
         let older = profile
         profile = newer
         pairing = held
@@ -337,6 +372,8 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     private func letGo(_ view: WKWebView) {
         grabs.hold(nil, for: ObjectIdentifier(view))
         arrived[ObjectIdentifier(view)] = nil
+        pictured.remove(ObjectIdentifier(view))
+        micStates.removeValue(forKey: ObjectIdentifier(view))?.end()
         view.stopLoading()
         view.navigationDelegate = nil
         view.uiDelegate = nil
@@ -349,6 +386,7 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
               let start = button.path, let url = pairing.address.url(path ?? start) else { return }
         let view = makeView(named: "page-\(id)")
         views[id] = view
+        tellMic()
         opened.append(id)
         view.load(URLRequest(url: url))
     }
@@ -359,16 +397,18 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = store
         if let rules { configuration.userContentController.add(rules) }
-        PageBridge(profile.features).give(to: configuration.userContentController, origin: pairing.address.origin,
-                                          mic: micStates) { [weak self] report, asker in
+        let states = MicStates()
+        PageBridge(profile).give(to: configuration.userContentController, origin: pairing.address.origin,
+                                 mic: states) { [weak self] report, asker in
             guard let self else { return .failure(.words("This pairing's pages are closed.", fix: nil)) }
             guard report else { return await self.picture() }
-            return .success(asker.flatMap { self.grabs.take(ObjectIdentifier($0)) })
+            return .success(await asker.flatMap { self.grabs.take(ObjectIdentifier($0)) }?.value)
         }
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = self
         view.uiDelegate = self
         view.accessibilityIdentifier = name
+        micStates[ObjectIdentifier(view)] = states
         return view
     }
 
@@ -404,11 +444,11 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         return .cancel
     }
 
-    /// The screen as it is before a page goes to the profile's report page, kept for that page to ask
-    /// for. A page that opens on the report page has nothing of its own to picture, so it's the page
-    /// that was shown.
+    /// The page on the screen, pictured before a page goes to the profile's report page and kept for
+    /// that page to ask for. A page being shown as it goes there has its picture already.
     private func grab(before url: URL, in webView: WKWebView) async {
         let page = ObjectIdentifier(webView)
+        let shownGoing = pictured.remove(page) != nil
         let path = profile.features.screenshot?.reportPath
         switch ReportGrabs.move(from: arrived[page], to: url.path, report: path) {
         case .elsewhere:
@@ -416,17 +456,24 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         case .within:
             break
         case .opens:
-            var picture: String?
-            if let source = arrived[page] == nil ? shownBefore.flatMap({ views[$0] }) : webView,
-               case let .success(taken) = await pngURL(of: source) {
-                picture = taken
-            }
-            grabs.hold(picture, for: page)
+            if shownGoing { return }
+            // A page that has loaded nothing has nothing to picture.
+            let source = views[shown].flatMap { arrived[ObjectIdentifier($0)] == nil ? nil : $0 }
+            let taking = Task { [weak self] in await self?.taken(of: source) }
+            grabs.hold(taking, for: page)
+            // The page goes on once it has been pictured as it was.
+            _ = await taking.value
         }
+    }
+
+    private func taken(of page: WKWebView?) async -> String? {
+        guard let page, case let .success(url) = await pngURL(of: page) else { return nil }
+        return url
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         arrived[ObjectIdentifier(webView)] = webView.url?.path
+        pictured.remove(ObjectIdentifier(webView))
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
