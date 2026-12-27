@@ -105,6 +105,10 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     /// The server's note over the page shown, until it's tapped or its seconds are over.
     @Published private(set) var note: Note?
     private var noteEnds: Task<Void, Never>?
+    /// The server's picture over the page shown, until it's closed.
+    @Published private(set) var viewing: Picture?
+    /// The last picture asked for or closed: one still being fetched before it is never shown.
+    private var pictureTurn = 0
     /// The mic button now, which only the page shown hears as live. Nil when the profile has none.
     var mic: MicButton? {
         didSet { tellMic() }
@@ -181,8 +185,10 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         await loadIcons()
     }
 
-    /// Show a page button's page, loading it the first time.
+    /// The person pressed a page button: its page is shown, loading it the first time, and a picture
+    /// over the page goes.
     func show(_ id: String) {
+        closePicture()
         let kept = views[id] != nil
         open(id)
         nowShown(id, at: nil, loading: !kept)
@@ -297,12 +303,33 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         note = nil
     }
 
+    /// A picture was asked for: its turn, which `show(_:turn:)` takes once it has been fetched.
+    func pictureAsked() -> Int {
+        pictureTurn += 1
+        return pictureTurn
+    }
+
+    /// Show a picture over the page, in the place of the one before. False, showing nothing, when
+    /// another was asked for since, or the picture was closed.
+    func show(_ picture: Picture, turn: Int) -> Bool {
+        guard !closed, turn == pictureTurn else { return false }
+        viewing = picture
+        return true
+    }
+
+    /// The picture goes, and one still being fetched is never shown.
+    func closePicture() {
+        pictureTurn += 1
+        if viewing != nil { viewing = nil }
+    }
+
     /// Take the pages down: stop them, take them out of the window and let them go, so the web
     /// data store is no longer in use.
     func close() {
         closed = true
         preparing?.cancel()
         dismissNote()
+        closePicture()
         for id in Array(views.keys) {
             takeDown(id)
         }

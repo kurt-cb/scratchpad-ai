@@ -314,6 +314,19 @@ Bearer.
 - It's answered `ok: true` once it's over the page. With one of the app's own screens open over the
   page, or the app in the background, it isn't shown, and it's answered `ok: false`, with why.
 
+**`view`:**
+- It's answered `ok: true` once it's over the page, so a picture is fetched and read first. One that
+  can't be is answered `ok: false`, with why, and what was shown before it stays.
+- With one of the app's own screens open over the page, or the app in the background, it isn't shown,
+  and it's answered `ok: false`, with why.
+- It stays until the person closes it with one tap or presses a page button, the server closes it, or
+  a new one takes its place. A server's `show` changes the page beneath it, and `state` says it's still
+  there.
+- The latest `view` or `close_view` wins: one still being fetched before it is never shown, and is
+  answered `ok: false`.
+- With one open, `screenshot` is answered `ok: false`, since the page isn't what's seen.
+- An app that doesn't show a `kind` yet answers it `ok: false`, in words.
+
 **`capture`:**
 - Only the person opens the camera and presses its shutter. The app asks for one photo at a time.
 - Cancel is an answer: `ok: true`, with `photo` null and `why`. `ok: false` is for what couldn't be

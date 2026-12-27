@@ -265,6 +265,15 @@ struct ServerView: View {
                     }
                 }
             }
+            .accessibilityHidden(host.viewing != nil)
+            .overlay {
+                if let picture = host.viewing {
+                    PictureView(picture: picture) {
+                        host.closePicture()
+                        model.tellState()
+                    }
+                }
+            }
             .overlay(alignment: .bottom) {
                 if let note = host.note {
                     NoteView(note: note) { host.dismissNote() }

@@ -251,6 +251,7 @@ final class AppModel: ObservableObject {
     func shownState() -> [String: Any]? {
         guard let host = openHost else { return nil }
         return Channel.state(button: host.shown, url: host.path(of: host.shown),
+                             view: host.viewing != nil ? "image" : nil,
                              foreground: UIApplication.shared.applicationState != .background,
                              mic: micMode(host.pairing.id, profile: host.profile),
                              speakerOn: host.profile.features.voice != nil ? speakerOn(host.pairing.id) : nil)
@@ -287,6 +288,10 @@ final class AppModel: ObservableObject {
             self?.covered == true
         }
         doers["note"] = AppModel.noteDoer(host: host, inFront: inFront, covered: covered)
+        let shownChanged: @MainActor () -> Void = { [weak self] in self?.tellState() }
+        doers["view"] = AppModel.viewDoer(host: host, inFront: inFront, covered: covered, shownChanged: shownChanged,
+                                          fetch: Picture.fetcher(client, pairing, token: token))
+        doers["close_view"] = AppModel.closeViewDoer(host: host, shownChanged: shownChanged)
         if profile.features.screenshot != nil {
             doers["screenshot"] = AppModel.screenshotDoer(host: host, inFront: inFront, covered: covered)
         }
@@ -382,6 +387,9 @@ final class AppModel: ObservableObject {
             case let .failure(e):
                 return .refused(e.words, fix: e.fix)
             case let .success(pages):
+                guard pages.viewing == nil else {
+                    return .refused("A picture is open over the page.", fix: "Close it with close_view, or on the device.")
+                }
                 switch await pages.screenshot(side: side) {
                 case let .success(shot): return .done(shot.data)
                 case let .failure(e): return .refused(e.words, fix: e.fix)
@@ -408,6 +416,49 @@ final class AppModel: ObservableObject {
                     return .done(nil)
                 }
             }
+        }
+    }
+
+    /// The channel's `view`, for a picture: done once it's over a page the person can see. One that
+    /// can't be fetched or read, or that another took the place of on its way, is refused in words,
+    /// and the picture before it stays.
+    static func viewDoer(host: @escaping @MainActor () -> PageHost?,
+                         inFront: @escaping @MainActor () -> Bool,
+                         covered: @escaping @MainActor () -> Bool,
+                         shownChanged: @escaping @MainActor () -> Void,
+                         fetch: @escaping Picture.Fetch) -> Channel.Doer {
+        { c in
+            do {
+                let asked = try Picture.read(c.args).get()
+                let pages = try seen(host: host, inFront: inFront, covered: covered).get()
+                let turn = pages.pictureAsked()
+                let data = try await fetch(asked.path)
+                guard let image = await Task.detached(operation: { Picture.decode(data) }).value else {
+                    return .refused("What the server gave isn't a picture this app can read.", fix: nil)
+                }
+                // The person may have opened another screen, or left, while it was fetched.
+                let now = try seen(host: host, inFront: inFront, covered: covered).get()
+                guard now === pages, pages.show(Picture(image: image, title: asked.title), turn: turn) else {
+                    return .refused("The picture was closed, or another asked for, before it came.", fix: nil)
+                }
+                shownChanged()
+                return .done(nil)
+            } catch let e as ViewerError {
+                return .refused(e.words, fix: e.fix)
+            } catch {
+                return .refused("The picture couldn't be fetched: \(error.localizedDescription)", fix: nil)
+            }
+        }
+    }
+
+    /// The channel's `close_view`: the picture goes, and one still being fetched isn't shown.
+    static func closeViewDoer(host: @escaping @MainActor () -> PageHost?,
+                              shownChanged: @escaping @MainActor () -> Void) -> Channel.Doer {
+        { _ in
+            guard let pages = host() else { return .refused("This pairing's pages are closed.", fix: nil) }
+            pages.closePicture()
+            shownChanged()
+            return .done(nil)
         }
     }
 

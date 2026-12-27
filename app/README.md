@@ -72,6 +72,14 @@ needed to change it.
   - `note` shows a short text over the bottom of the page, until it's tapped, its seconds are over or
     another takes its place. It's refused in words when the person couldn't see it: with Settings or
     the pairing screen open, or the app in the background.
+  - `view` shows a picture of the server's over the page, whole, with its title. It's fetched through
+    the key, with the pairing's token, and waited for up to a minute. A tap closes it, and so does a
+    press of a page button. `close_view` closes it too, and another picture takes its place.
+    - It's refused in words where `note` would be, when what the server gave isn't a picture, and when
+      it was closed, or another asked for, before it came.
+    - The bar stays in view and works, so the person can talk while the picture is open, and a note
+      shows over it. `screenshot` is refused in words while it's open.
+    - A PDF and plain text aren't built yet, and are refused in words.
   - `capture`, when its profile has `capture`, shows the server's words over the page, with Open the
     camera and Cancel. Only the person opens the camera and presses its shutter. The photo they keep
     is sent as a JPEG, through the key, to the profile's `upload`, and the result carries that
@@ -122,7 +130,7 @@ needed to change it.
     person. Only the page shown hears it live: a page beneath, or under one of the app's own screens,
     or behind another app, hears that it's not.
   - The channel's `state` event says the mode, the speaker switch, the page shown and its path,
-    after each hello and at most once a second when one changes.
+    and whether a picture is over it, after each hello and at most once a second when one changes.
 - **Gives the server's pages the page bridge,** `window.Viewer`, and under the profile's
   `bridge.alias` too.
   - It has `bridge`, `does` and `playsVoice`, which a page can't change. `does` lists `voice`, and
@@ -147,7 +155,7 @@ needed to change it.
   - If WebKit can't compile those rules, no page opens, and the app says why.
 
 **Not yet:**
-- the channel's `overlay` and `view`;
+- the channel's `overlay`, and its `view` for a PDF or plain text;
 - open mic on the talk path;
 - looking for a paired server by Bonjour again when its address changes;
 - removing a forgotten pairing's web data store at once while another pairing's page loads. WebKit

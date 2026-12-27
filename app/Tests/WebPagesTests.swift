@@ -353,9 +353,12 @@ final class WebPagesTests: XCTestCase {
         XCTAssertEqual(pages.shown, "pictures")
         try await until("Pictures loaded") { pages.loaded.contains("pictures") }
         let home = try XCTUnwrap(pages.view("home"))
+        XCTAssertTrue(pages.show(Picture(image: UIImage(), title: nil), turn: pages.pictureAsked()))
         XCTAssertEqual(try pages.show("home", path: "/about").get(), "/about", "a page taken to a path")
         XCTAssertEqual(pages.shown, "home")
         XCTAssertTrue(pages.view("home") === home, "in its own view")
+        XCTAssertNotNil(pages.viewing, "beneath a picture, which the server's show leaves open")
+        pages.closePicture()
         try await until("Home went to /about") { home.url?.path == "/about" && pages.loaded.contains("home") }
 
         let refused: [(String, String?)] = [("nowhere", nil), ("pictures", "//other.example/"),
