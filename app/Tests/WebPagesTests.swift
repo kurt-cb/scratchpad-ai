@@ -697,6 +697,35 @@ final class WebPagesTests: XCTestCase {
 
     // -- one server, two users ------------------------------------------------------------------------
 
+    func testTheSettingsAreReadAgainWhenTheAppComesBack() async throws {
+        var kept = 1, answers = true, asked: [String] = []
+        var settings: ServerSettings!
+        settings = ServerSettings(token: "EXAMPLE-token") { change in
+            asked.append(change == nil ? "read" : "set")
+            XCTAssertFalse(settings.canChange, "nothing can be changed while the server is asked")
+            guard answers else { throw ViewerError.words("The server didn't answer.", fix: nil) }
+            if let value = change?["value"] as? Double { kept = Int(value) }
+            return (200, try JSONSerialization.data(withJSONObject: ["values": ["tries": kept]]))
+        }
+        await settings.read()
+        XCTAssertEqual(settings.values["tries"], .number(1))
+        kept = 7
+        await settings.cameBack()
+        XCTAssertEqual(settings.values["tries"], .number(7), "changed elsewhere while the app was away")
+        XCTAssertTrue(settings.canChange)
+        answers = false
+        await settings.cameBack()
+        XCTAssertFalse(settings.canChange, "the number on the screen may be old")
+        XCTAssertEqual(settings.words?.words, "The server didn't answer.")
+        await settings.set("tries", to: .number(2))
+        XCTAssertEqual(asked, ["read", "read", "read"], "nothing is set from a number that may be old")
+        answers = true
+        await settings.cameBack()
+        await settings.set("tries", to: .number(8))
+        XCTAssertEqual(kept, 8)
+        XCTAssertNil(settings.words)
+    }
+
     func testOneServerPairedAsTwoUsersHoldsTwoPairingsAndSettingsSwitchesBetweenThem() async throws {
         let asUser1 = try ExampleServer.numbered(5)
         let asUser2 = try ExampleServer.numbered(6)

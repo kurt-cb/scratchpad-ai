@@ -593,6 +593,7 @@ extension SettingsView {
 struct ServerSettingsSection: View {
     @ObservedObject var host: PageHost
     @StateObject private var settings: ServerSettings
+    @Environment(\.scenePhase) private var phase
 
     init(host: PageHost, token: String?) {
         _host = ObservedObject(wrappedValue: host)
@@ -635,6 +636,10 @@ struct ServerSettingsSection: View {
         }
         .task {
             if case .items? = host.profile.settings { await settings.read() }
+        }
+        .onChange(of: phase) { _, now in
+            guard now == .active, case .items? = host.profile.settings else { return }
+            Task { await settings.cameBack() }
         }
     }
 

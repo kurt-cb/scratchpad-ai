@@ -33,7 +33,8 @@ enum SettingValue: Equatable {
 /// The values of the settings a server declares for its section of Settings: read when the section
 /// opens, and set one at a time, through the pinned key and with the device's token. A refusal is
 /// said in the server's words, and the values stay as they were. After a change with no answer the app
-/// can read, the server may have made it all the same, so the values are read again.
+/// can read, the server may have made it all the same, so the values are read again. So are they when
+/// the app comes back in front, since they may have been changed elsewhere meanwhile.
 ///
 /// References: docs/DESIGN.md, section 2, "Settings and About"
 @MainActor
@@ -74,6 +75,15 @@ final class ServerSettings: ObservableObject {
     /// Read every setting's value.
     func read() async {
         words = await outcome(of: nil)
+    }
+
+    /// The app came back in front with the section open: read the values again. None can be changed
+    /// until the server answers, so a step is never taken from an old number. One being set now ends
+    /// with the values as they are, so it isn't asked for twice.
+    func cameBack() async {
+        guard setting == nil else { return }
+        answered = false
+        await read()
     }
 
     /// Set one setting. The values shown are the server's answer, or as before when it refused.
