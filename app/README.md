@@ -123,6 +123,10 @@ needed to change it.
     change them. A member the app doesn't give yet isn't there.
   - `does` lists `mic`, and a page can set `onmic`, when the profile has `mic`. Every page that sets it
     hears the button's state then, and at each change, in order.
+  - `does` lists `screenshot`, and a page can ask for `screenshot()`, when the profile has
+    `screenshot`. It's the page shown, as a PNG. Just before a page opens the profile's
+    `report_path`, the app takes its picture, and `screenshot({at: "report"})` gives it to that page,
+    once. It's let go when the page leaves.
   - Each frame of the server's has it before its own scripts run. A frame of another origin has none,
     nor does a sandboxed one or a page reached by a redirect off the server.
 - **Says in words** every refusal a server gives, and every address it stops a page going to.
@@ -133,7 +137,7 @@ needed to change it.
 
 **Not yet:**
 - the channel's `overlay` and `view`;
-- the page bridge's `screenshot()` and `uploaded()`;
+- the page bridge's `uploaded()`;
 - looking for a paired server by Bonjour again when its address changes;
 - removing a forgotten pairing's web data store at once while another pairing's page loads. WebKit
   may keep the store until the next start, which removes it, and the app says so meanwhile.

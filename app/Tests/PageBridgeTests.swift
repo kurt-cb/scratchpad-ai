@@ -28,7 +28,7 @@ final class PageBridgeTests: XCTestCase {
             XCTAssertEqual(silent.does, [], features)
         }
         let asked = try bridge(#"{"mic": {}, "screenshot": {}, "capture": {"upload": "/photos"}}"#)
-        XCTAssertEqual(asked.does, ["mic"], "a page's screenshot and a photo's end aren't given yet")
+        XCTAssertEqual(asked.does, ["mic", "screenshot"], "a photo's end isn't given yet")
     }
 
     func testOnlyTheServersOwnFramesHaveItBeforeTheirScriptsRun() async throws {
@@ -142,13 +142,13 @@ final class PageBridgeTests: XCTestCase {
     }
 
     func testAnotherOriginIsNotAnswered() {
-        XCTAssertTrue(MicAnswers.same("https://example.org:8443", scheme: "https", host: "example.org", port: 8443))
-        XCTAssertTrue(MicAnswers.same("https://example.org", scheme: "https", host: "example.org", port: 0))
-        XCTAssertTrue(MicAnswers.same("https://[fd00::1]:8443", scheme: "https", host: "fd00::1", port: 8443))
-        XCTAssertFalse(MicAnswers.same("https://example.org:8443", scheme: "https", host: "example.org", port: 0))
-        XCTAssertFalse(MicAnswers.same("https://example.org", scheme: "http", host: "example.org", port: 0))
-        XCTAssertFalse(MicAnswers.same("https://example.org", scheme: "https", host: "other.example", port: 0))
-        XCTAssertFalse(MicAnswers.same("https://example.org", scheme: "", host: "", port: 0))
+        XCTAssertTrue(BridgeAnswers.same("https://example.org:8443", scheme: "https", host: "example.org", port: 8443))
+        XCTAssertTrue(BridgeAnswers.same("https://example.org", scheme: "https", host: "example.org", port: 0))
+        XCTAssertTrue(BridgeAnswers.same("https://[fd00::1]:8443", scheme: "https", host: "fd00::1", port: 8443))
+        XCTAssertFalse(BridgeAnswers.same("https://example.org:8443", scheme: "https", host: "example.org", port: 0))
+        XCTAssertFalse(BridgeAnswers.same("https://example.org", scheme: "http", host: "example.org", port: 0))
+        XCTAssertFalse(BridgeAnswers.same("https://example.org", scheme: "https", host: "other.example", port: 0))
+        XCTAssertFalse(BridgeAnswers.same("https://example.org", scheme: "", host: "", port: 0))
     }
 
     func testAPageThatAsksLateIsGivenTheStatesItMissed() async {
@@ -194,7 +194,9 @@ final class PageBridgeTests: XCTestCase {
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.add(told, name: "told")
         try bridge(mic == nil ? speaking : #"{"mic": {}}"#)
-            .give(to: configuration.userContentController, origin: origin, mic: mic ?? MicStates())
+            .give(to: configuration.userContentController, origin: origin, mic: mic ?? MicStates()) { _, _ in
+                .failure(.words("No picture here.", fix: nil))
+            }
         return WKWebView(frame: CGRect(x: 0, y: 0, width: 600, height: 600), configuration: configuration)
     }
 

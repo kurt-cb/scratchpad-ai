@@ -97,6 +97,12 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     private var noteEnds: Task<Void, Never>?
     /// The mic button's states, as the pages hear them.
     let micStates = MicStates()
+    /// The pictures taken as a report page opened, each for that page's own asking.
+    private var grabs = ReportGrabs()
+    /// The path each web view last arrived at. Its own URL is already the next one while it loads.
+    private var arrived: [ObjectIdentifier: String] = [:]
+    /// The page button shown before this one, by its id.
+    private var shownBefore: String?
 
     private var views: [String: WKWebView] = [:]
     /// The server's own pages shown in a section of Settings or About, by path.
@@ -164,6 +170,11 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     /// Show a page button's page, loading it the first time.
     func show(_ id: String) {
         open(id)
+        nowShown(id)
+    }
+
+    private func nowShown(_ id: String) {
+        if id != shown { shownBefore = shown }
         shown = id
     }
 
@@ -186,7 +197,7 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
             loaded.remove(id)
             view.load(URLRequest(url: url))
         }
-        shown = id
+        nowShown(id)
         if let path { return .success(path) }
         if let now = kept?.url?.path, now.hasPrefix("/") { return .success(now) }
         return .success(start)
@@ -324,6 +335,8 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     }
 
     private func letGo(_ view: WKWebView) {
+        grabs.hold(nil, for: ObjectIdentifier(view))
+        arrived[ObjectIdentifier(view)] = nil
         view.stopLoading()
         view.navigationDelegate = nil
         view.uiDelegate = nil
@@ -347,7 +360,11 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         configuration.websiteDataStore = store
         if let rules { configuration.userContentController.add(rules) }
         PageBridge(profile.features).give(to: configuration.userContentController, origin: pairing.address.origin,
-                                          mic: micStates)
+                                          mic: micStates) { [weak self] report, asker in
+            guard let self else { return .failure(.words("This pairing's pages are closed.", fix: nil)) }
+            guard report else { return await self.picture() }
+            return .success(asker.flatMap { self.grabs.take(ObjectIdentifier($0)) })
+        }
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = self
         view.uiDelegate = self
@@ -375,13 +392,41 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
         let url = navigationAction.request.url
-        if Origin.allows(url, pairing.address) { return .allow }
+        if Origin.allows(url, pairing.address) {
+            if navigationAction.targetFrame?.isMainFrame == true, let url { await grab(before: url, in: webView) }
+            return .allow
+        }
         let reason = "Not this server's address: the app is paired with \(pairing.address.origin)."
         let entry = Stopped(server: pairing.name, button: button(of: webView), url: url?.absoluteString ?? "?",
                             reason: reason, at: Date())
         stopped.add(entry)
         words = .words("A page tried to go to \(entry.url), and was stopped.", fix: reason)
         return .cancel
+    }
+
+    /// The screen as it is before a page goes to the profile's report page, kept for that page to ask
+    /// for. A page that opens on the report page has nothing of its own to picture, so it's the page
+    /// that was shown.
+    private func grab(before url: URL, in webView: WKWebView) async {
+        let page = ObjectIdentifier(webView)
+        let path = profile.features.screenshot?.reportPath
+        switch ReportGrabs.move(from: arrived[page], to: url.path, report: path) {
+        case .elsewhere:
+            grabs.hold(nil, for: page)
+        case .within:
+            break
+        case .opens:
+            var picture: String?
+            if let source = arrived[page] == nil ? shownBefore.flatMap({ views[$0] }) : webView,
+               case let .success(taken) = await pngURL(of: source) {
+                picture = taken
+            }
+            grabs.hold(picture, for: page)
+        }
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        arrived[ObjectIdentifier(webView)] = webView.url?.path
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
