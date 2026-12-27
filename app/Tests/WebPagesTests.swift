@@ -1,3 +1,4 @@
+import SwiftUI
 import WebKit
 import XCTest
 @testable import Viewer
@@ -526,6 +527,65 @@ final class WebPagesTests: XCTestCase {
         pages.close()
     }
 
+    func testAReportPagesPictureIsTakenAgainAfterItsLoadWasStoppedAndNeverOfAPageNotLoadedYet() async throws {
+        let (first, token) = try await pairedWithExample()
+        var paired = first
+        paired.profileJSON = try changed(paired) { object, _ in
+            var features = object["features"] as? [String: Any] ?? [:]
+            features["screenshot"] = ["report_path": "/about"]
+            object["features"] = features
+        }
+        let pages = try host(paired, token: token)
+        await pages.prepared()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        func place(_ id: String) throws -> WKWebView {
+            let view = try XCTUnwrap(pages.view(id))
+            view.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+            window.rootViewController?.view.addSubview(view)
+            return view
+        }
+        let home = try place("home")
+        try await until("Home loaded") { pages.loaded.contains("home") }
+        func paint(_ colour: String) async throws {
+            _ = try await home.evaluateJavaScript(
+                "document.documentElement.style.background = '\(colour)'; document.body.style.display = 'none'; true")
+        }
+        try await paint("#ff0000")
+
+        // The report page's load, stopped by the app on its way: WebKit's own error for that.
+        pages.show("about")
+        let about = try place("about")
+        about.stopLoading()
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        XCTAssertFalse(pages.loaded.contains("about"), "its load was stopped")
+        pages.webView(about, didFailProvisionalNavigation: nil, withError: NSError(domain: "WebKitErrorDomain", code: 102))
+        XCTAssertNil(pages.words?.words, "it was said as it was stopped")
+        try await paint("#0000ff")
+        about.load(URLRequest(url: try XCTUnwrap(paired.address.url("/about"))))
+        try await until("the report page loaded") { pages.loaded.contains("about") }
+        var given = try await picture(about, "Viewer.screenshot({at: 'report'})")
+        var pixel = try middle(try XCTUnwrap(given))
+        XCTAssertLessThan(pixel[0], 60, "Home as it is now, not as the stopped load began: \(pixel)")
+        XCTAssertGreaterThan(pixel[2], 200, "Home as it is now, not as the stopped load began: \(pixel)")
+
+        // A page button on its way elsewhere at first, then taken to the report page.
+        pages.show("home")
+        try await paint("#ff0000")
+        pages.show("pictures")
+        let pictures = try place("pictures")
+        _ = try pages.show("pictures", path: "/about").get()
+        try await until("the report page loaded") { pictures.url?.path == "/about" && pages.loaded.contains("pictures") }
+        given = try await picture(pictures, "Viewer.screenshot({at: 'report'})")
+        pixel = try middle(try XCTUnwrap(given, "the page shown before, while this one had loaded nothing"))
+        XCTAssertGreaterThan(pixel[0], 200, "Home, shown before it: \(pixel)")
+        XCTAssertLessThan(pixel[2], 60, "Home, shown before it: \(pixel)")
+        window.isHidden = true
+        pages.close()
+    }
+
     func testAReportsPictureIsTakenOnlyAsItsPageOpens() {
         func move(_ from: String?, _ to: String, _ report: String? = "/report") -> ReportGrabs.Move {
             ReportGrabs.move(from: from, to: to, report: report)
@@ -719,11 +779,57 @@ final class WebPagesTests: XCTestCase {
         XCTAssertEqual(settings.words?.words, "The server didn't answer.")
         await settings.set("tries", to: .number(2))
         XCTAssertEqual(asked, ["read", "read", "read"], "nothing is set from a number that may be old")
+        XCTAssertTrue(settings.canTryAgain)
+        await settings.tryAgain()
+        XCTAssertEqual(asked.count, 4, "the server is asked again")
+        XCTAssertEqual(settings.words?.words, "The server didn't answer.")
+        XCTAssertTrue(settings.canTryAgain, "and can be once more")
         answers = true
-        await settings.cameBack()
+        await settings.tryAgain()
+        XCTAssertNil(settings.words)
+        XCTAssertTrue(settings.canChange)
+        XCTAssertFalse(settings.canTryAgain, "the values are the server's")
+        await settings.tryAgain()
+        XCTAssertEqual(asked.count, 5, "nothing is left to try")
         await settings.set("tries", to: .number(8))
         XCTAssertEqual(kept, 8)
         XCTAssertNil(settings.words)
+    }
+
+    func testTheSettingsSectionReadsTheValuesAgainAsTheAppComesInFront() async throws {
+        let (paired, token) = try await pairedWithExample()
+        guard case let .items(items, path)? = paired.profile?.settings else { return XCTFail("the example declares settings") }
+        XCTAssertEqual(items.filter { $0.kind == .toggle }.map(\.id), ["home-context"], "the section has one switch")
+        let elsewhere = ServerSettings(pairing: paired, token: token, values: path)
+        await elsewhere.read()
+        XCTAssertEqual(elsewhere.values["home-context"], .on(true))
+
+        let pages = try host(paired, token: token)
+        func section(_ phase: ScenePhase) -> AnyView {
+            AnyView(Form { ServerSettingsSection(host: pages, token: token) }.environment(\.scenePhase, phase))
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let screen = UIHostingController(rootView: section(.active))
+        window.rootViewController = screen
+        window.makeKeyAndVisible()
+        func toggle(in view: UIView) -> UISwitch? {
+            (view as? UISwitch) ?? view.subviews.lazy.compactMap { toggle(in: $0) }.first
+        }
+        try await until("the section's switch is on") { toggle(in: screen.view)?.isOn == true }
+
+        screen.rootView = section(.background)
+        await elsewhere.set("home-context", to: .on(false))
+        XCTAssertNil(elsewhere.words?.words)
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        XCTAssertEqual(toggle(in: screen.view)?.isOn, true, "nothing is read while the app is away")
+        screen.rootView = section(.active)
+        try await until("the switch is off, as the server has it now") { toggle(in: screen.view)?.isOn == false }
+
+        await elsewhere.set("home-context", to: .on(true))
+        XCTAssertEqual(elsewhere.values["home-context"], .on(true), "as the other tests expect it")
+        window.isHidden = true
+        pages.close()
     }
 
     func testOneServerPairedAsTwoUsersHoldsTwoPairingsAndSettingsSwitchesBetweenThem() async throws {

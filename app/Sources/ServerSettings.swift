@@ -86,6 +86,19 @@ final class ServerSettings: ObservableObject {
         await read()
     }
 
+    /// Whether to offer reading the values again: they weren't read, and this iPad can ask.
+    var canTryAgain: Bool {
+        token != nil && !answered && words != nil
+    }
+
+    /// Read the values again, as the person asked. The reason goes while the server is asked, so it's
+    /// asked once at a time.
+    func tryAgain() async {
+        guard canTryAgain else { return }
+        words = nil
+        await read()
+    }
+
     /// Set one setting. The values shown are the server's answer, or as before when it refused.
     /// Nothing is sent before the values have been read, or while another is being set.
     /// When it isn't known whether the server made the change, the values are read again: what went

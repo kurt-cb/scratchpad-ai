@@ -86,8 +86,15 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     let store: WKWebsiteDataStore
 
     @Published var shown: String {
-        didSet { tellMic() }
+        didSet {
+            if oldValue != shown, let before = views[oldValue], arrived[ObjectIdentifier(before)] != nil {
+                shownBefore = oldValue
+            }
+            tellMic()
+        }
     }
+    /// The last page button shown before this one whose page had loaded something.
+    private var shownBefore: String?
     @Published private(set) var opened: [String] = []
     @Published var words: ViewerError?
     @Published private(set) var icons: [String: UIImage] = [:]
@@ -193,7 +200,7 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
                 ?? start.flatMap({ pairing.address.url($0)?.path }),
               ReportGrabs.move(from: nil, to: going, report: profile.features.screenshot?.reportPath) == .opens
         else { return }
-        let source = views[before]
+        let source = seen(before)
         grabs.hold(Task { [weak self] in await self?.taken(of: source) }, for: page)
         if loading { pictured.insert(page) }
     }
@@ -458,12 +465,19 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         case .opens:
             // A redirect on the way there asks again, so this holds until the page has arrived.
             if pictured.contains(page) { return }
-            let source = views[shown]
+            let source = seen(shown)
             let taking = Task { [weak self] in await self?.taken(of: source) }
             grabs.hold(taking, for: page)
             // The page goes on once it has been pictured as it was.
             _ = await taking.value
         }
+    }
+
+    /// The page on the screen while a page button is shown: its own, or while that has loaded nothing,
+    /// the one shown before it.
+    private func seen(_ id: String) -> WKWebView? {
+        if let view = views[id], arrived[ObjectIdentifier(view)] != nil { return view }
+        return shownBefore.flatMap { views[$0] }
     }
 
     /// A page's picture, or nil: a page that has loaded nothing has nothing to picture.
@@ -492,13 +506,18 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     }
 
     private func said(_ error: Error, _ webView: WKWebView) {
+        let page = ObjectIdentifier(webView)
         // The load a refused key ended was said already, whatever error it ends with.
-        if keyRefused.remove(ObjectIdentifier(webView)) != nil { return }
+        if keyRefused.remove(page) != nil {
+            pictured.remove(page)
+            return
+        }
         let e = error as NSError
+        // A newer load took this one's place. If it goes to the report page too, the picture is its.
+        if e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled { return }
+        pictured.remove(page)
         // A navigation the app cancelled ends this way, and was said already.
         if e.domain == "WebKitErrorDomain" && e.code == 102 { return }
-        if e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled { return }
-        pictured.remove(ObjectIdentifier(webView))
         words = ViewerError.unreachable(error, address: pairing.address, presented: nil, pin: nil)
     }
 

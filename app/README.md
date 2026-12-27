@@ -50,7 +50,8 @@ needed to change it.
     addresses stopped; and About;
   - the open server's: the settings its profile declares, each a toggle, a choice, or a number with
     a stepper and its unit, kept on its steps and said with the step's decimals, read when Settings
-    opens, and when the app comes back in front with it open, and set one at a time, a refusal said in the server's words, the values read again after
+    opens, when the app comes back in front with it open, and by a "Try again" when they couldn't be,
+    and set one at a time, a refusal said in the server's words, the values read again after
     a change with no answer, and the server's note under a setting shown for as long as its answers
     have one; or the server's own settings page, in the pairing's own web data store; or a line
     saying it has none.

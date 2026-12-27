@@ -622,6 +622,10 @@ struct ServerSettingsSection: View {
                     VStack(alignment: .leading) {
                         Text(said.words).foregroundStyle(.red)
                         if let fix = said.fix { Text(fix).font(.callout) }
+                        if settings.canTryAgain {
+                            Button("Try again") { Task { await settings.tryAgain() } }
+                                .accessibilityIdentifier("settings-try-again")
+                        }
                     }
                 }
             case let .page(path)?:

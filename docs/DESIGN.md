@@ -246,7 +246,7 @@ Every other path comes from the profile.
   - `items`: up to 8 settings, each a toggle, a choice, or a number from `min` to `max` in steps of
     `step`, with its `unit`. An app that doesn't know a setting's kind leaves it out. The app reads
     their values from `settings.values` when the section opens, and again when it comes back in front
-    with the section open. It sets one at a time as the person changes it (section 6). A refusal is said in its words, and the setting shows its value
+    with the section open. When they can't be read, it says why, with a "Try again". It sets one at a time as the person changes it (section 6). A refusal is said in its words, and the setting shows its value
     as before. After a change with no answer, the app reads the values again, since the server may
     have made it.
   - `path`: a page of the server's, shown in the section, in the pairing's own web data store.
