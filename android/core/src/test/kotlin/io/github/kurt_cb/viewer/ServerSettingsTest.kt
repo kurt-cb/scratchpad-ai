@@ -126,11 +126,13 @@ class ServerSettingsTest {
         var reads = 0
         settings = ServerSettings("EXAMPLE-token") {
             reads += 1
-            if (reads == 1) settings.cameBack()
-            if (reads == 2) throw ViewerError.Words("The server isn't there.")
+            val turn = reads
+            if (turn == 1) settings.cameBack()
+            if (turn == 2) throw ViewerError.Words("The server isn't there.")
             values(1.0)
         }
         settings.read()
+        assertEquals(2, reads)
         assertFalse(settings.state.canChange)
     }
 
