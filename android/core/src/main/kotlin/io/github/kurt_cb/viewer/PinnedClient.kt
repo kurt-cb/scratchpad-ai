@@ -28,12 +28,35 @@ data class ServerAddress(val host: String, val port: Int = 443) {
     /** A path on this server, over https; null for anything that would lead elsewhere. */
     fun url(path: String): URL? {
         if (!path.startsWith("/") || path.startsWith("//") || '\\' in path) return null
+        val authority = "$named:$port"
         return try {
-            val uri = URI("https://$named:$port$path")
-            if (uri.host != named || uri.port != port || uri.userInfo != null) null else uri.toURL()
+            val uri = URI("https://$authority${encoded(path)}")
+            // Java gives no host for a name with an underscore, so a name is checked by itself.
+            val ours = if (':' in host) uri.host == named else NAME.matches(host)
+            if (ours && uri.rawAuthority == authority) uri.toURL() else null
         } catch (_: URISyntaxException) {
             null
         }
+    }
+
+    /** The path with each character that a server may give and Java's URI refuses percent-encoded. */
+    private fun encoded(path: String): String = buildString {
+        var fragment = false
+        path.forEachIndexed { i, c ->
+            val whole = when (c) {
+                '%' -> ESCAPE.matchesAt(path, i)
+                '#' -> !fragment
+                else -> c !in REFUSED
+            }
+            if (c == '#') fragment = true
+            if (whole) append(c) else append("%%%02X".format(c.code))
+        }
+    }
+
+    private companion object {
+        val NAME = Regex("[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*\\.?")
+        val ESCAPE = Regex("%[0-9A-Fa-f]{2}")
+        const val REFUSED = "\"<>[]^`{|}"
     }
 }
 

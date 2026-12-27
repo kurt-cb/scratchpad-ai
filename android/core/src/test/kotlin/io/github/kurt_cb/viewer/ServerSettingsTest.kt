@@ -1,5 +1,9 @@
 package io.github.kurt_cb.viewer
 
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -134,6 +138,31 @@ class ServerSettingsTest {
         settings.read()
         assertEquals(2, reads)
         assertFalse(settings.state.canChange)
+    }
+
+    @Test
+    fun aStateIsNeverToldAfterANewerOne() {
+        lateinit var settings: ServerSettings
+        val telling = CountDownLatch(1)
+        val newer = CountDownLatch(1)
+        val old = Collections.synchronizedList(mutableListOf<ServerSettings.State>())
+        settings = ServerSettings("EXAMPLE-token", { told ->
+            if (telling.count > 0) {
+                telling.countDown()
+                newer.await(500, TimeUnit.MILLISECONDS)
+            } else {
+                newer.countDown()
+            }
+            if (told !== settings.state) old += told
+        }) { values(1.0) }
+        val reading = thread { settings.read() }
+        assertTrue(telling.await(10, TimeUnit.SECONDS))
+        val back = thread { settings.cameBack() }
+        reading.join(10_000)
+        back.join(10_000)
+        assertFalse("both have ended", reading.isAlive || back.isAlive)
+        assertEquals(emptyList<ServerSettings.State>(), old)
+        assertTrue(settings.state.canChange)
     }
 
     @Test
