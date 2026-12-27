@@ -110,6 +110,7 @@ final class WebPagesTests: XCTestCase {
         paired.profileJSON = try changed(paired) { object, _ in
             var features = object["features"] as? [String: Any] ?? [:]
             features["bridge"] = ["alias": "ExampleShell"]
+            features["mic"] = ["modes": ["mute", "ptt", "open"]]
             object["features"] = features
         }
         let pages = try host(paired, token: token)
@@ -122,7 +123,12 @@ final class WebPagesTests: XCTestCase {
             window.Viewer.playsVoice = false;
             JSON.stringify([Viewer.bridge, Viewer.does, Viewer.playsVoice, window.ExampleShell === window.Viewer])
             """) as? String
-        XCTAssertEqual(given, #"[1,["voice"],true,true]"#)
+        XCTAssertEqual(given, #"[1,["mic","voice"],true,true]"#)
+        _ = try await home.evaluateJavaScript("Viewer.onmic = function (s) { window.heard = s; }; true")
+        pages.micStates.say("ptt-up")
+        try await until("the page told the mic's state") {
+            (try? await home.evaluateJavaScript("window.heard || ''")) as? String == "ptt-up"
+        }
 
         let other = try ExampleServer.numbered(2).address
         _ = try await home.evaluateJavaScript("window.location.href = '\(other.origin)/'; 1")
@@ -372,6 +378,8 @@ final class WebPagesTests: XCTestCase {
         window.makeKeyAndVisible()
         home.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
         window.rootViewController?.view.addSubview(home)
+        // Home's own load, ending late, would read as /about's.
+        try await until("Home loaded") { pages.loaded.contains("home") }
         _ = try pages.show("home", path: "/about").get()
         try await until("Home went to /about") { home.url?.path == "/about" && pages.loaded.contains("home") }
         _ = try await home.evaluateJavaScript(

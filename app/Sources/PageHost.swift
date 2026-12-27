@@ -95,6 +95,8 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     /// The server's note over the page shown, until it's tapped or its seconds are over.
     @Published private(set) var note: Note?
     private var noteEnds: Task<Void, Never>?
+    /// The mic button's states, as the pages hear them.
+    let micStates = MicStates()
 
     private var views: [String: WKWebView] = [:]
     /// The server's own pages shown in a section of Settings or About, by path.
@@ -248,6 +250,7 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         closed = true
         preparing?.cancel()
         dismissNote()
+        micStates.end()
         for id in Array(views.keys) {
             takeDown(id)
         }
@@ -343,9 +346,8 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = store
         if let rules { configuration.userContentController.add(rules) }
-        configuration.userContentController.addUserScript(WKUserScript(
-            source: PageBridge(profile.features).script(origin: pairing.address.origin),
-            injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        PageBridge(profile.features).give(to: configuration.userContentController, origin: pairing.address.origin,
+                                          mic: micStates)
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = self
         view.uiDelegate = self

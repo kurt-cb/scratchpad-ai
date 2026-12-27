@@ -365,13 +365,18 @@ that name too.
 |---|---|
 | `bridge` | `1`, the bridge's version |
 | `does` | what this app gives this server's pages: `"mic"`, `"screenshot"`, `"voice"`, `"uploaded"` |
-| `onmic = function (state)` | the mic button: `"mute"`, `"ptt-down"`, `"ptt-up"`, `"open"`, `"open-muted"` |
+| `onmic = function (state)` | the mic button: `"mute"`, `"ptt-down"`, `"ptt-up"`, `"open"`, `"open-muted"`; called with the state now once it's set, then at each change |
 | `screenshot()` | a Promise of what the app shows now, as a PNG data URL, without its bar |
 | `screenshot({at: "report"})` | a Promise of the grab taken just before `screenshot.report_path` opened, once, or null |
 | `uploaded(name)` | tells the app that a file it gave the page (a photo just taken) has been sent, so it deletes its own copy |
 | `playsVoice` | `true` when the app plays the server's lines itself, so the page doesn't play them again |
 
 A page checks `bridge` and `does`, never the app's version.
+
+The mic button only tells the pages its state: a page that listens uses the platform's own means, with
+its own prompt. Every page of the server's that sets `onmic` hears it, shown or kept beneath. Behind
+another app the button is never live: the pages hear `"ptt-up"` or `"open-muted"`. An open mic is muted
+until the person has chosen it or tapped it, even when the profile starts there.
 
 ## 6. The features' own requests
 
