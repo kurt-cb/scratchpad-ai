@@ -35,7 +35,7 @@ final class VoiceTests: XCTestCase {
     @MainActor
     func testALineTheSwitchSilencesIsAnsweredMutedAndNeverFetched() async throws {
         var fetched: [String] = []
-        let voice = VoicePlayer(fetch: { fetched.append($0); return Data() }, speakerOn: { false })
+        let voice = VoicePlayer(fetch: { fetched.append($0.audio); return Data() }, speakerOn: { false })
         guard case let .done(data) = await voice.play(ordinary) else { return XCTFail("refused") }
         XCTAssertEqual(data?["result"] as? String, "muted")
         XCTAssertEqual(data?["why"] as? String, "The speaker switch is off.")
@@ -140,6 +140,54 @@ final class VoiceTests: XCTestCase {
         voice.pass(alarm)
         await waited.value
         XCTAssertEqual(order.lines, ["next"])
+    }
+
+    @MainActor
+    func testAnAlarmNeverWaitsForALineStillBeingFetched() async throws {
+        let line = try XCTUnwrap(VoiceLine(ordinary)), loud = try XCTUnwrap(VoiceLine(alarm))
+        let asked = Played()
+        let voice = VoicePlayer(fetch: { line in
+            asked.lines.append(line.audio)
+            if !line.alarm { try await Task.sleep(nanoseconds: 60_000_000_000) }
+            return Data([1])
+        }, speakerOn: { true })
+        let slow = VoicePlayer.Turn(alarm: false), next = VoicePlayer.Turn(alarm: true)
+        _ = await voice.take(slow)
+        let fetching = Task { () -> VoicePlayer.Fetched in
+            defer { voice.pass(slow) }
+            return await voice.sound(of: line, for: slow)
+        }
+        for _ in 0..<1000 where asked.lines.isEmpty { await Task.yield() }
+        let began = Date()
+        let goes = await voice.take(next)
+        XCTAssertTrue(goes)
+        XCTAssertLessThan(Date().timeIntervalSince(began), 5, "the alarm has its turn at once")
+        guard case let .none(why) = await fetching.value else { return XCTFail("the line's sound came") }
+        XCTAssertEqual(why, "It was stopped for an alarm.")
+        guard case let .ready(sound) = await voice.sound(of: loud, for: next) else { return XCTFail("no alarm") }
+        XCTAssertEqual(sound, Data([1]))
+        voice.pass(next)
+        XCTAssertNil(voice.current)
+    }
+
+    @MainActor
+    func testALineEndedBeforeItsFetchIsNeverFetched() async throws {
+        let asked = Played()
+        let voice = VoicePlayer(fetch: { asked.lines.append($0.audio); return Data() }, speakerOn: { true })
+        let turn = VoicePlayer.Turn(alarm: false)
+        _ = await voice.take(turn)
+        voice.stop()
+        let line = try XCTUnwrap(VoiceLine(ordinary))
+        guard case let .none(why) = await voice.sound(of: line, for: turn) else {
+            return XCTFail("fetched")
+        }
+        XCTAssertEqual(why, "It was stopped.")
+        XCTAssertEqual(asked.lines, [])
+    }
+
+    func testAnOrdinaryLinesSoundIsWaitedForAMinute() throws {
+        XCTAssertEqual(try XCTUnwrap(VoiceLine(ordinary)).wait, 60, "a long line takes a server that long to make")
+        XCTAssertEqual(try XCTUnwrap(VoiceLine(alarm)).wait, 20)
     }
 
     @MainActor

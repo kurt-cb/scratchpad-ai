@@ -330,7 +330,12 @@ Bearer.
 - A line the switch silences is answered `muted`, unplayed.
 - A line the platform kept from sounding is answered `muted` or `failed`, with why: the volume at
   zero, a do-not-disturb mode, another app holding the sound. It's never answered `played`.
-- The sound is WAV or MPEG, by its `Content-Type`.
+- The sound is WAV or MPEG, by its `Content-Type`, and whole: a sound cut short on the way is
+  answered `failed`, and no part of it is played.
+- A server may make the sound only once it's asked for. The app waits a minute for an ordinary
+  line's sound to begin to arrive, and less for an alarm's.
+- An alarm ends an ordinary line that's playing, or whose sound is still being fetched. That line is
+  answered `failed`, with why.
 
 **Events:**
 

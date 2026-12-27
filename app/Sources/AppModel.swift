@@ -305,8 +305,10 @@ final class AppModel: ObservableObject {
         }
         if profile.features.playsVoice {
             let client = client
-            let voice = VoicePlayer(fetch: { sound in
-                let (status, data) = try await client.request(pairing.address, pin: pairing.pin, path: sound, token: token)
+            let voice = VoicePlayer(fetch: { line in
+                var client = client
+                client.timeout = line.wait
+                let (status, data) = try await client.request(pairing.address, pin: pairing.pin, path: line.audio, token: token)
                 guard status == 200 else { throw ViewerError.refusal(data, status: status) }
                 return data
             }, speakerOn: { [weak self] in self?.speakerOn(pairing.id) ?? true },

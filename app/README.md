@@ -86,6 +86,9 @@ needed to change it.
   - Lines play one at a time, in the order they come. An alarm ends an ordinary line and goes
     before every ordinary line waiting, after the alarms already waiting. An alarm playing isn't
     ended for another. `stop_audio` ends the line playing and those waiting.
+  - An ordinary line's sound is waited for up to a minute, since a server may make it only once
+    it's asked for, and an alarm's for 20 seconds. An alarm doesn't wait for an ordinary line's
+    sound to come: that fetch ends at once.
   - A line is fetched through the key and played as it is. The server says whether it's an alarm
     and whether the speaker switch may silence it. A line that doesn't sound is answered `muted`
     or `failed`, with why.

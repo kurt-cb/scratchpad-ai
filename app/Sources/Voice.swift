@@ -20,6 +20,10 @@ struct VoiceLine {
         silenceable = (args["silenceable"] as? Bool) ?? !alarm
     }
 
+    /// How long its sound is waited for, in seconds. A server may make a long line's sound only once
+    /// it's asked for. An alarm that can't be fetched is said to have failed sooner.
+    var wait: TimeInterval { alarm ? 20 : 60 }
+
     /// Whether it plays, or why not: the switch silences only a line the server lets it silence, and
     /// nothing sounds at zero volume.
     func muted(speakerOn: Bool, volume: Float) -> String? {
@@ -53,16 +57,18 @@ enum SoundSession {
 
 /// Plays one line at a time, in the order they come. An alarm ends an ordinary line playing and
 /// goes before the ordinary lines waiting; `stop_audio` ends the line playing and those waiting.
+/// A line ended while its sound is still being fetched gives its turn up at once.
 /// A line ended so is answered `failed`, saying why. When the last line's turn is over and no mic
 /// runs, the iPad's sound is given back.
 @MainActor
 final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
-    typealias Fetch = (String) async throws -> Data
+    typealias Fetch = (VoiceLine) async throws -> Data
 
     /// One line's place: playing, fetching its sound, or waiting its turn.
     final class Turn {
         let alarm: Bool
         var stopped: String?
+        var fetching: Task<Data, Error>?
         var go: CheckedContinuation<Bool, Never>?
 
         init(alarm: Bool) {
@@ -114,14 +120,10 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
         guard await take(turn) else { return .done(VoiceLine.data("failed", why: turn.stopped ?? "It was stopped.")) }
         defer { pass(turn) }
         let sound: Data
-        do {
-            sound = try await fetch(line.audio)
-        } catch let e as ViewerError {
-            return .done(VoiceLine.data("failed", why: e.words))
-        } catch {
-            return .done(VoiceLine.data("failed", why: "The line's sound couldn't be fetched."))
+        switch await self.sound(of: line, for: turn) {
+        case let .ready(data): sound = data
+        case let .none(why): return .done(VoiceLine.data("failed", why: why))
         }
-        if let why = turn.stopped { return .done(VoiceLine.data("failed", why: why)) }
         do {
             if !VoiceLine.keeps(session.category, micRunning: micRunning()) {
                 try session.setCategory(.playback, mode: .spokenAudio, options: line.alarm ? [] : [.duckOthers])
@@ -143,6 +145,26 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
             return .done(VoiceLine.data("failed", why: "The line's sound isn't WAV or MPEG the iPad can play."))
         }
         return .done(await withCheckedContinuation { finished = $0 })
+    }
+
+    enum Fetched {
+        case ready(Data)
+        case none(why: String)
+    }
+
+    /// A line's sound, or why there's none: the line's end, when it's ended first.
+    func sound(of line: VoiceLine, for turn: Turn) async -> Fetched {
+        if let why = turn.stopped { return .none(why: why) }
+        let fetching = Task { try await fetch(line) }
+        turn.fetching = fetching
+        defer { turn.fetching = nil }
+        do {
+            let sound = try await withTaskCancellationHandler { try await fetching.value } onCancel: { fetching.cancel() }
+            if let why = turn.stopped { return .none(why: why) }
+            return .ready(sound)
+        } catch {
+            return .none(why: turn.stopped ?? (error as? ViewerError)?.words ?? "The line's sound couldn't be fetched.")
+        }
     }
 
     /// Ends the line playing and every line waiting.
@@ -207,9 +229,10 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
         next.go = nil
     }
 
-    /// Ends a line: one fetching its sound isn't played, and one playing stops now.
+    /// Ends a line: one fetching its sound stops fetching, and one playing stops now.
     private func end(_ turn: Turn, why: String) {
         turn.stopped = why
+        turn.fetching?.cancel()
         guard current === turn, let p = player else { return }
         p.stop()
         player = nil
