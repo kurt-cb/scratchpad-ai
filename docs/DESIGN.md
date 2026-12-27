@@ -366,7 +366,7 @@ that name too.
 | `bridge` | `1`, the bridge's version |
 | `does` | what this app gives this server's pages: `"mic"`, `"screenshot"`, `"voice"`, `"uploaded"` |
 | `onmic = function (state)` | the mic button: `"mute"`, `"ptt-down"`, `"ptt-up"`, `"open"`, `"open-muted"`; called with the state now once it's set, then at each change |
-| `screenshot()` | a Promise of what the app shows now, as a PNG data URL, without its bar |
+| `screenshot()` | a Promise of what the app shows now, as a PNG data URL, without its bar; refused when the app isn't in front |
 | `screenshot({at: "report"})` | a Promise of the grab taken just before `screenshot.report_path` opened, once, or null |
 | `uploaded(name)` | tells the app that a file it gave the page (a photo just taken) has been sent, so it deletes its own copy |
 | `playsVoice` | `true` when the app plays the server's lines itself, so the page doesn't play them again |

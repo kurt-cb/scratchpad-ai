@@ -3,9 +3,9 @@ import WebKit
 
 /// What the app shows now, as the channel's `screenshot` gives it: the shown page alone, as a JPEG.
 /// The picture is of the page's own view, so the bar, an alert and the app's own sheets are never
-/// in it.
+/// in it. A server's page is given the same picture as a PNG, through the page bridge.
 ///
-/// References: docs/DESIGN.md, section 3
+/// References: docs/DESIGN.md, sections 3 and 5
 struct Screenshot {
     /// The longer side's most, in pixels: what a command may ask, and what it gets when it doesn't.
     static let sides = 256...2048
@@ -53,7 +53,61 @@ struct Screenshot {
     }
 }
 
+/// The pictures taken just before a page opened the report page: one for each page, given once, and let
+/// go when its page leaves the report page.
+struct ReportGrabs {
+    /// Where a page is going: onto the report page, from there to there, or anywhere else.
+    enum Move {
+        case opens
+        case within
+        case elsewhere
+    }
+
+    private var held: [ObjectIdentifier: String] = [:]
+
+    mutating func hold(_ url: String?, for page: ObjectIdentifier) {
+        held[page] = url
+    }
+
+    mutating func take(_ page: ObjectIdentifier) -> String? {
+        held.removeValue(forKey: page)
+    }
+
+    /// `from` is the path the page is at, or nil for one that has loaded nothing.
+    static func move(from: String?, to: String, report: String?) -> Move {
+        func plain(_ path: String) -> String { path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path }
+        guard let report, plain(to) == plain(report) else { return .elsewhere }
+        return from.map(plain) == plain(report) ? .within : .opens
+    }
+}
+
 extension PageHost {
+    /// What the app shows now, for a page of the server's: the shown page alone, as a PNG data URL.
+    func picture() async -> Result<String?, ViewerError> {
+        guard UIApplication.shared.applicationState != .background else {
+            return .failure(.words("The app isn't in front, so it shows nothing.", fix: nil))
+        }
+        guard let page = view(shown) else {
+            return .failure(.words("No page is shown yet.", fix: "Ask again in a moment."))
+        }
+        return await pngURL(of: page).map { Optional($0) }
+    }
+
+    /// A page as it looks now, as a PNG data URL, or why there's no picture of it.
+    func pngURL(of page: WKWebView) async -> Result<String, ViewerError> {
+        guard page.bounds.width >= 1, page.bounds.height >= 1 else {
+            return .failure(.words("No page is shown yet.", fix: "Ask again in a moment."))
+        }
+        do {
+            guard let png = try await page.takeSnapshot(configuration: WKSnapshotConfiguration()).pngData() else {
+                return .failure(.words("The page couldn't be pictured.", fix: nil))
+            }
+            return .success("data:image/png;base64," + png.base64EncodedString())
+        } catch {
+            return .failure(.words("The page couldn't be pictured: \(error.localizedDescription)", fix: nil))
+        }
+    }
+
     /// The shown page as it looks now, with its button and path, or why there's no picture of it.
     func screenshot(side: Int) async -> Result<Screenshot, ViewerError> {
         let button = shown

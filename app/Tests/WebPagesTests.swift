@@ -404,6 +404,75 @@ final class WebPagesTests: XCTestCase {
         pages.close()
     }
 
+    func testAPageIsGivenTheScreenAndTheOneBeforeItsReportPageOpened() async throws {
+        let (first, token) = try await pairedWithExample()
+        var paired = first
+        paired.profileJSON = try changed(paired) { object, _ in
+            var features = object["features"] as? [String: Any] ?? [:]
+            features["screenshot"] = ["report_path": "/about"]
+            object["features"] = features
+        }
+        let pages = try host(paired, token: token)
+        await pages.prepared()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        let home = try XCTUnwrap(pages.view("home"))
+        home.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        window.rootViewController?.view.addSubview(home)
+        try await until("Home loaded") { pages.loaded.contains("home") }
+
+        let now = try await picture(home, "Viewer.screenshot()")
+        XCTAssertEqual(now?.cgImage?.width, Int(800 * window.screen.scale), "the page's own size, in pixels")
+        let none = try await picture(home, "Viewer.screenshot({at: 'report'})")
+        XCTAssertNil(none, "no report page has opened")
+
+        _ = try await home.evaluateJavaScript(
+            "document.documentElement.style.background = '#ff0000'; document.body.style.display = 'none'; true")
+        _ = try pages.show("home", path: "/about").get()
+        try await until("the report page loaded") { home.url?.path == "/about" && pages.loaded.contains("home") }
+        let before = try await picture(home, "Viewer.screenshot({at: 'report'})")
+        let pixel = try middle(try XCTUnwrap(before))
+        XCTAssertGreaterThan(pixel[0], 200, "the page as it was before: \(pixel)")
+        XCTAssertLessThan(pixel[1], 60, "the page as it was before: \(pixel)")
+        let again = try await picture(home, "Viewer.screenshot({at: 'report'})")
+        XCTAssertNil(again, "it's given once")
+        window.isHidden = true
+        pages.close()
+    }
+
+    func testAReportsPictureIsTakenOnlyAsItsPageOpens() {
+        func move(_ from: String?, _ to: String, _ report: String? = "/report") -> ReportGrabs.Move {
+            ReportGrabs.move(from: from, to: to, report: report)
+        }
+        XCTAssertEqual(move("/home", "/report"), .opens)
+        XCTAssertEqual(move(nil, "/report/"), .opens)
+        XCTAssertEqual(move("/report", "/report/"), .within, "the report page's own next step isn't pictured")
+        XCTAssertEqual(move("/report", "/home"), .elsewhere)
+        XCTAssertEqual(move("/home", "/report/list"), .elsewhere)
+        XCTAssertEqual(move("/home", "/report", nil), .elsewhere)
+    }
+
+    /// The picture a page's own script is given, or nil when it's given null.
+    private func picture(_ view: WKWebView, _ asking: String) async throws -> UIImage? {
+        let given = try await view.callAsyncJavaScript("return await \(asking);", arguments: [:], in: nil, contentWorld: .page)
+        guard let url = given as? String else { return nil }
+        XCTAssertTrue(url.hasPrefix("data:image/png;base64,"))
+        return UIImage(data: try XCTUnwrap(Data(base64Encoded: String(url.dropFirst("data:image/png;base64,".count)))))
+    }
+
+    /// The colour in the middle of a picture.
+    private func middle(_ image: UIImage) throws -> [UInt8] {
+        let picture = try XCTUnwrap(image.cgImage)
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let context = try XCTUnwrap(CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                              space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.draw(picture, in: CGRect(x: -picture.width / 2, y: -picture.height / 2, width: picture.width, height: picture.height))
+        return pixel
+    }
+
     func testBackInTheForegroundTheOpenPagesTakeTheServersNewerProfile() async throws {
         let (paired, token) = try await pairedWithExample()
         var older = paired
