@@ -378,6 +378,8 @@ final class WebPagesTests: XCTestCase {
         window.makeKeyAndVisible()
         home.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
         window.rootViewController?.view.addSubview(home)
+        // Home's own load, ending late, would read as /about's.
+        try await until("Home loaded") { pages.loaded.contains("home") }
         _ = try pages.show("home", path: "/about").get()
         try await until("Home went to /about") { home.url?.path == "/about" && pages.loaded.contains("home") }
         _ = try await home.evaluateJavaScript(
