@@ -41,8 +41,9 @@ struct Picture: Equatable {
     }
 
     /// Fetches through the pinned key, with the pairing's token. A server may make the picture only
-    /// once it's asked for, so it's waited for, though less long than a server waits for the `view`'s
-    /// result: a picture the agent was told had failed isn't shown after.
+    /// once it's asked for, so it's waited for, until nothing has arrived for 30 s. That bounds no
+    /// whole fetch: a picture that trickles in is shown when it's all here, which may be after the
+    /// server has stopped waiting for the `view`'s result.
     static func fetcher(_ client: PairingClient, _ pairing: Pairing, token: String) -> Fetch {
         { path in
             var client = client
