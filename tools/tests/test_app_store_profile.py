@@ -69,7 +69,7 @@ class FakeApi:
         return [body for method, _, body in self.asked if method == "POST"]
 
 
-def profile(pid, state="ACTIVE", kind="IOS_APP_STORE", expires="2027-01-01T00:00:00.000+0000", managed=False):
+def profile(pid, state="ACTIVE", kind="IOS_APP_STORE", expires="2100-01-01T00:00:00.000+0000", managed=False):
     content = pid.encode() + (b"<key>IsXcodeManaged</key>\n\t<true/>" if managed else b"<key>IsXcodeManaged</key><false/>")
     return {"id": pid, "attributes": {"name": f"profile {pid}", "uuid": f"UUID-{pid}", "profileType": kind,
                                       "profileState": state, "expirationDate": expires,
