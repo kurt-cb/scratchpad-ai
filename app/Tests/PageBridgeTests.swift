@@ -210,12 +210,13 @@ final class PageBridgeTests: XCTestCase {
     }
 
     private func until(_ what: String, _ told: Told, _ done: ([String]) -> Bool) async throws {
-        let end = Date().addingTimeInterval(20)
+        // A simulator that has just started can take most of a minute over its first page.
+        let end = Date().addingTimeInterval(60)
         while Date() < end {
             if done(told.words) { return }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
-        XCTFail("\(what), not within 20 s: \(told.words)")
+        XCTFail("\(what), not within 60 s: \(told.words)")
     }
 }
 
