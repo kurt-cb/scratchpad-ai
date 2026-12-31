@@ -743,6 +743,28 @@ final class WebPagesTests: XCTestCase {
         pages.close()
     }
 
+    func testThePageBeneathTheReportNeverHearsTheMicAsAnotherPageOpens() async throws {
+        let (first, token) = try await pairedWithExample()
+        var paired = first
+        paired.profileJSON = try changed(paired) { object, _ in
+            var features = object["features"] as? [String: Any] ?? [:]
+            features["screenshot"] = ["report_path": "/about", "button": ["label": "Feedback", "icon": "document"]]
+            object["features"] = features
+        }
+        let pages = try host(paired, token: token)
+        await pages.prepared()
+        pages.report()
+        pages.mic = MicButton(mode: .ptt, held: true)
+        XCTAssertEqual(pages.micTold("home").last, "ptt-up")
+        let before = pages.micTold("home")
+        XCTAssertNil(pages.view("pictures"), "its page isn't loaded yet")
+        pages.show("pictures")
+        XCTAssertNil(pages.reporting)
+        XCTAssertEqual(pages.micTold("home"), before, "it was never told the button is held")
+        XCTAssertEqual(pages.micHeard("pictures"), "ptt-down")
+        pages.close()
+    }
+
     func testWithNoReportButtonNothingSaysSoAndAPressOpensNothing() async throws {
         let (first, token) = try await pairedWithExample()
         var paired = first

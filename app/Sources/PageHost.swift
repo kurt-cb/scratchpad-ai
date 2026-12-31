@@ -193,10 +193,11 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     /// over the page goes.
     func show(_ id: String) {
         closePicture()
-        // `shown` tells the mic's state once it's set, so the page before never hears it as live here.
-        dropReport()
         let kept = views[id] != nil
+        // The report page goes last: until then it's the one seen, so the page before never hears the
+        // mic as live. `shown` tells the state once it's set.
         open(id)
+        dropReport()
         nowShown(id, at: nil, loading: !kept)
     }
 
@@ -277,6 +278,11 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     /// The mic button's state as a page button's page last heard it.
     func micHeard(_ id: String) -> String? {
         views[id].flatMap { micStates[ObjectIdentifier($0)]?.latest }
+    }
+
+    /// Every state of the mic button a page button's page was told, the latest last.
+    func micTold(_ id: String) -> [String] {
+        views[id].flatMap { micStates[ObjectIdentifier($0)]?.states } ?? []
     }
 
     /// The mic button's state as the report page over the pages last heard it.

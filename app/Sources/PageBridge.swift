@@ -166,6 +166,7 @@ final class MicStates {
     private var ended = false
 
     var latest: String? { said.last?.state }
+    var states: [String] { said.map(\.state) }
 
     /// The mic button is in this state now. The same one again isn't news.
     func say(_ state: String) {
