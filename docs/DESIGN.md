@@ -416,9 +416,9 @@ A page checks `bridge` and `does`, never the app's version.
 (section 4), `does` has no `"mic"`, and `onmic` is never called.
 
 Through `onmic` the button only tells a page its state: a page that listens uses the platform's own
-means, with its own prompt. Only the page that's shown hears the button live. A page kept beneath, or
-under one of the app's own screens, or behind another app, hears `"ptt-up"` or `"open-muted"`: a page
-nobody sees never listens. An open mic is muted until the person has chosen it or tapped it, even when
+means, with its own prompt. Only the page that's shown hears the button live, and that's the report page
+while the report button has it open. A page kept beneath, or under one of the app's own screens, or behind
+another app, hears `"ptt-up"` or `"open-muted"`: a page nobody sees never listens. An open mic is muted until the person has chosen it or tapped it, even when
 the profile starts there.
 
 ## 6. The features' own requests

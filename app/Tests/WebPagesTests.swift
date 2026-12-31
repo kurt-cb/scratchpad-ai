@@ -681,8 +681,12 @@ final class WebPagesTests: XCTestCase {
             (try? await report.evaluateJavaScript("location.pathname + document.readyState")) as? String == "/aboutcomplete"
         }
         XCTAssertLessThan(Date().timeIntervalSince(pressed), 20, "it waited for the page that doesn't answer")
+        _ = try? await report.evaluateJavaScript("window.location.href = '/about/more' + window.location.search; 1")
+        try await until("the report page went to a path below its own") {
+            (try? await report.evaluateJavaScript("location.pathname + document.readyState")) as? String == "/about/morecomplete"
+        }
         let taken = try await picture(report, "Viewer.screenshot({at: 'report'})")
-        let given = try XCTUnwrap(taken)
+        let given = try XCTUnwrap(taken, "the press's picture is kept for a path below the report page's")
         XCTAssertEqual(given.cgImage?.width, Int(600 * window.screen.scale), "where the pages are, in pixels")
         let pixel = try middle(given)
         XCTAssertGreaterThan(pixel[0], 200, "the page that doesn't answer, as it was: \(pixel)")
@@ -690,7 +694,7 @@ final class WebPagesTests: XCTestCase {
         let asked = try XCTUnwrap(report.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: true) })
         XCTAssertEqual(asked.queryItems?.first { $0.name == "from" }?.value, home.url?.absoluteString)
         XCTAssertEqual(pages.shown, "home")
-        XCTAssertEqual(pages.reportPath, "/about")
+        XCTAssertEqual(pages.reportPath, "/about/more")
 
         pages.report()
         XCTAssertTrue(pages.reporting === report, "a press with the report open changes nothing")
@@ -703,6 +707,39 @@ final class WebPagesTests: XCTestCase {
         pages.show("home")
         XCTAssertNil(pages.reporting, "a page button closes it")
         window.isHidden = true
+        pages.close()
+    }
+
+    func testTheReportPageHearsTheMicWhileItsOverThePages() async throws {
+        let (first, token) = try await pairedWithExample()
+        var paired = first
+        paired.profileJSON = try changed(paired) { object, _ in
+            var features = object["features"] as? [String: Any] ?? [:]
+            features["screenshot"] = ["report_path": "/about", "button": ["label": "Feedback", "icon": "document"]]
+            object["features"] = features
+        }
+        let pages = try host(paired, token: token)
+        await pages.prepared()
+        pages.show("pictures")
+        pages.show("home")
+        pages.mic = MicButton(mode: .open)
+        XCTAssertEqual(pages.micHeard("home"), "open")
+        XCTAssertNil(pages.reportMicHeard)
+
+        pages.report()
+        XCTAssertEqual(pages.reportMicHeard, "open", "the report page is the one shown")
+        XCTAssertEqual(pages.micHeard("home"), "open-muted", "the page beneath isn't seen")
+        pages.mic = MicButton(mode: .ptt, held: true)
+        XCTAssertEqual(pages.reportMicHeard, "ptt-down")
+        XCTAssertEqual(pages.micHeard("home"), "ptt-up")
+        pages.closeReport()
+        XCTAssertEqual(pages.micHeard("home"), "ptt-down", "the page beneath is shown again")
+
+        pages.report()
+        pages.show("pictures")
+        XCTAssertNil(pages.reportMicHeard)
+        XCTAssertEqual(pages.micHeard("pictures"), "ptt-down")
+        XCTAssertEqual(pages.micHeard("home"), "ptt-up")
         pages.close()
     }
 

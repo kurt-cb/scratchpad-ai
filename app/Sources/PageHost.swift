@@ -193,7 +193,8 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     /// over the page goes.
     func show(_ id: String) {
         closePicture()
-        closeReport()
+        // `shown` tells the mic's state once it's set, so the page before never hears it as live here.
+        dropReport()
         let kept = views[id] != nil
         open(id)
         nowShown(id, at: nil, loading: !kept)
@@ -213,11 +214,17 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         grabs.hold(Task { (screen?.pngData()).map { "data:image/png;base64," + $0.base64EncodedString() } }, for: page)
         pictured.insert(page)
         reporting = view
+        tellMic()
         view.load(URLRequest(url: url))
     }
 
     /// The report page goes, and the pages are as they were.
     func closeReport() {
+        dropReport()
+        tellMic()
+    }
+
+    private func dropReport() {
         guard let view = reporting else { return }
         reporting = nil
         letGo(view)
@@ -257,11 +264,12 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         if loading { pictured.insert(page) }
     }
 
-    /// Tells each web view the mic button's state, as it hears it.
+    /// Tells each web view the mic button's state, as it hears it. The report page is the one seen
+    /// while it's open over the pages.
     private func tellMic() {
         guard let mic else { return }
-        let seen = views[shown]
-        for view in Array(views.values) + Array(sections.values) {
+        let seen = reporting ?? views[shown]
+        for view in Array(views.values) + Array(sections.values) + (reporting.map { [$0] } ?? []) {
             micStates[ObjectIdentifier(view)]?.say(view === seen ? mic.state : mic.unseen.state)
         }
     }
@@ -269,6 +277,11 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     /// The mic button's state as a page button's page last heard it.
     func micHeard(_ id: String) -> String? {
         views[id].flatMap { micStates[ObjectIdentifier($0)]?.latest }
+    }
+
+    /// The mic button's state as the report page over the pages last heard it.
+    var reportMicHeard: String? {
+        reporting.flatMap { micStates[ObjectIdentifier($0)]?.latest }
     }
 
     /// The channel's `show`: a page button's page shown and, with a path on the server, taken there.
@@ -375,7 +388,7 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         preparing?.cancel()
         dismissNote()
         closePicture()
-        closeReport()
+        dropReport()
         for id in Array(views.keys) {
             takeDown(id)
         }
@@ -521,8 +534,10 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
         let url = navigationAction.request.url
         if Origin.allows(url, pairing.address) {
-            if webView === reporting, navigationAction.targetFrame?.isMainFrame == true, let url, leavesReport(url) {
-                return .cancel
+            // The report page over the pages has its picture from the press, wherever below its path it goes.
+            if webView === reporting {
+                if navigationAction.targetFrame?.isMainFrame == true, let url, leavesReport(url) { return .cancel }
+                return .allow
             }
             if navigationAction.targetFrame?.isMainFrame == true, let url { await grab(before: url, in: webView) }
             return .allow
