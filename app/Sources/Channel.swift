@@ -273,11 +273,12 @@ final class Channel {
                 "foreground": UIApplication.shared.applicationState != .background]
     }
 
-    /// The `state` event: the page button shown and its path, no overlay, what the app's viewer
+    /// The `state` event: the page button shown and its path, the page over it or none, what the app's viewer
     /// shows over the page or nothing, in front or not, and the mic's mode and the speaker switch when the profile has them.
-    nonisolated static func state(button: String, url: String, view: String? = nil, foreground: Bool,
+    nonisolated static func state(button: String, url: String, overlay: String? = nil, view: String? = nil, foreground: Bool,
                                   mic: MicMode?, speakerOn: Bool?) -> [String: Any] {
-        var event: [String: Any] = ["event": "state", "button": button, "url": url, "overlay": NSNull(),
+        var event: [String: Any] = ["event": "state", "button": button, "url": url,
+                                    "overlay": overlay.map { $0 as Any } ?? NSNull(),
                                     "view": view.map { $0 as Any } ?? NSNull(), "foreground": foreground]
         if let mic { event["mic"] = mic.rawValue }
         if let speakerOn { event["speaker"] = speakerOn ? "on" : "off" }

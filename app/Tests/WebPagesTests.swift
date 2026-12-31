@@ -643,6 +643,98 @@ final class WebPagesTests: XCTestCase {
         pages.close()
     }
 
+    func testTheAppsReportButtonPicturesAPageThatDoesntAnswerAndOpensTheReportOverIt() async throws {
+        let (first, token) = try await pairedWithExample()
+        var paired = first
+        paired.profileJSON = try changed(paired) { object, _ in
+            var features = object["features"] as? [String: Any] ?? [:]
+            features["screenshot"] = ["report_path": "/about", "button": ["label": "Feedback", "icon": "document"]]
+            object["features"] = features
+        }
+        let pages = try host(paired, token: token)
+        await pages.prepared()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        let home = try XCTUnwrap(pages.view("home"))
+        home.frame = CGRect(x: 100, y: 50, width: 600, height: 400)
+        window.rootViewController?.view.addSubview(home)
+        try await until("Home loaded") { pages.loaded.contains("home") }
+        let agent = try await home.evaluateJavaScript("navigator.userAgent") as? String
+        XCTAssertEqual(agent?.split(separator: " ").last, "viewer-report/1")
+        XCTAssertTrue(agent?.hasPrefix("Mozilla/5.0 (") == true && agent?.contains(" Mobile/") == true, agent ?? "none")
+        let red = "document.documentElement.style.background = '#ff0000'; document.body.style.display = 'none';"
+        _ = try await home.evaluateJavaScript(red + " true")
+        _ = try await picture(home, "Viewer.screenshot()")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        _ = try await home.evaluateJavaScript(
+            "setTimeout(function () { var end = Date.now() + 30000; while (Date.now() < end) {} }, 0); true")
+        try await Task.sleep(nanoseconds: 500_000_000)
+
+        let pressed = Date()
+        pages.report()
+        let report = try XCTUnwrap(pages.reporting)
+        report.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        window.rootViewController?.view.addSubview(report)
+        try await until("the report page loaded") {
+            (try? await report.evaluateJavaScript("location.pathname + document.readyState")) as? String == "/aboutcomplete"
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(pressed), 20, "it waited for the page that doesn't answer")
+        let taken = try await picture(report, "Viewer.screenshot({at: 'report'})")
+        let given = try XCTUnwrap(taken)
+        XCTAssertEqual(given.cgImage?.width, Int(600 * window.screen.scale), "where the pages are, in pixels")
+        let pixel = try middle(given)
+        XCTAssertGreaterThan(pixel[0], 200, "the page that doesn't answer, as it was: \(pixel)")
+        XCTAssertLessThan(pixel[1], 60, "the page that doesn't answer, as it was: \(pixel)")
+        let asked = try XCTUnwrap(report.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: true) })
+        XCTAssertEqual(asked.queryItems?.first { $0.name == "from" }?.value, home.url?.absoluteString)
+        XCTAssertEqual(pages.shown, "home")
+        XCTAssertEqual(pages.reportPath, "/about")
+
+        pages.report()
+        XCTAssertTrue(pages.reporting === report, "a press with the report open changes nothing")
+        _ = try? await report.evaluateJavaScript("window.location.href = '/pictures'; 1")
+        try await until("the report closed as it went elsewhere") { pages.reporting == nil }
+        XCTAssertNil(pages.words)
+        XCTAssertTrue(pages.view("home") === home, "the page beneath is kept")
+        pages.report()
+        XCTAssertNotNil(pages.reporting)
+        pages.show("home")
+        XCTAssertNil(pages.reporting, "a page button closes it")
+        window.isHidden = true
+        pages.close()
+    }
+
+    func testWithNoReportButtonNothingSaysSoAndAPressOpensNothing() async throws {
+        let (first, token) = try await pairedWithExample()
+        var paired = first
+        paired.profileJSON = try changed(paired) { object, _ in
+            var features = object["features"] as? [String: Any] ?? [:]
+            features["screenshot"] = ["report_path": "/about"]
+            object["features"] = features
+        }
+        let pages = try host(paired, token: token)
+        await pages.prepared()
+        try await until("Home loaded") { pages.loaded.contains("home") }
+        let agent = try await XCTUnwrap(pages.view("home")).evaluateJavaScript("navigator.userAgent") as? String
+        XCTAssertEqual(agent?.contains("viewer-report"), false)
+        pages.report()
+        XCTAssertNil(pages.reporting)
+        pages.close()
+    }
+
+    func testTheReportPagesAddressSaysWhichPageItsAbout() {
+        let page = URL(string: "https://example.org:8443/a%20b?x=1&y=/z#part")
+        XCTAssertEqual(PageHost.reportAddress("/feedback", from: page),
+                       "/feedback?from=https%3A%2F%2Fexample.org%3A8443%2Fa%2520b%3Fx%3D1%26y%3D%2Fz")
+        XCTAssertEqual(PageHost.reportAddress("/feedback?a=1", from: URL(string: "https://example.org/")),
+                       "/feedback?a=1&from=https%3A%2F%2Fexample.org%2F")
+        XCTAssertEqual(PageHost.reportAddress("/feedback", from: nil), "/feedback")
+        XCTAssertTrue(ReportGrabs.covers("/feedback", "/feedback/sent"))
+        XCTAssertFalse(ReportGrabs.covers("/feedback", "/feedbacks"))
+    }
+
     func testAReportsPictureIsTakenOnlyAsItsPageOpens() {
         func move(_ from: String?, _ to: String, _ report: String? = "/report") -> ReportGrabs.Move {
             ReportGrabs.move(from: from, to: to, report: report)

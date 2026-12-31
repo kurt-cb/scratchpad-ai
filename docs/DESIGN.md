@@ -222,11 +222,25 @@ Every other path comes from the profile.
 | `talk` | sends a talk button's turns to `path` (section 4) |
 | `voice` | plays the channel's `play` commands, and shows the speaker switch; with `background`, goes on asking with the screen off where the platform lets it |
 | `capture` | takes the channel's `capture` commands, and sends the photo to `upload` (section 6), at most `max_mb` |
-| `screenshot` | takes the channel's `screenshot` commands and the pages' `screenshot()`; pictures the page on the screen just before it shows `report_path` |
+| `screenshot` | takes the channel's `screenshot` commands and the pages' `screenshot()`; pictures the page on the screen just before it shows `report_path`; with `button`, has a button of its own for that page (below) |
 | `bridge` | gives the page bridge a second name, `alias` |
 | `blocked_log` | posts each address it stopped, and why, to `path` |
 | `finder` | keeps the server's own addresses from `addresses`, to find it when its address changes |
 | `update` | asks `path` for the app release the server carries, on a platform that installs an app from a server |
+
+**The report button.** `screenshot.button` (`label`, `icon`) puts a button for `report_path` on the
+app's bar, outside the server's pages, so it works while a page doesn't answer.
+- A press pictures what's on the screen above the bar, as the screen has it, without asking the page.
+- It then opens `report_path` over the pages, in a web view of its own, with the shown page's address,
+  without its fragment, as `from` in the query. The page asks for the picture with
+  `screenshot({at: "report"})`, as ever.
+- That page is an overlay: `state` and `screenshot` name it as `overlay`. It goes when the person closes
+  it or presses a page button, or when it goes to a page outside `report_path`, which isn't loaded: the
+  pages are as they were.
+- While it's open, another press does nothing.
+- **The app says that it has the button:** the User-Agent of everything its web views ask for then has
+  `viewer-report/1`, as a word of its own. A server leaves its pages' own such button out for it, and
+  keeps it for any other asker. Its answers then say `Vary: User-Agent`.
 
 **What no profile changes,** because it's built into the app:
 - the pairing screen and its steps;
@@ -392,7 +406,7 @@ that name too.
 | `does` | what this app gives this server's pages: `"mic"`, `"screenshot"`, `"voice"`, `"uploaded"` |
 | `onmic = function (state)` | the mic button, where its sound doesn't go to the talk path: `"mute"`, `"ptt-down"`, `"ptt-up"`, `"open"`, `"open-muted"`; called with the state now once it's set, then at each change |
 | `screenshot()` | a Promise of what the app shows now, as a PNG data URL, without its bar; refused when the app isn't in front |
-| `screenshot({at: "report"})` | a Promise of the picture of the page on the screen, taken just before `screenshot.report_path` opened or was shown, once, or null; never of the report page itself |
+| `screenshot({at: "report"})` | a Promise of the picture of the page on the screen, taken just before `screenshot.report_path` opened or was shown, or at the report button's press, once, or null; never of the report page itself |
 | `uploaded(name)` | tells the app that a file it gave the page (a photo just taken) has been sent, so it deletes its own copy; an app that keeps no copy, as on the iPad, leaves it out |
 | `playsVoice` | `true` when the app plays the server's lines itself, so the page doesn't play them again |
 

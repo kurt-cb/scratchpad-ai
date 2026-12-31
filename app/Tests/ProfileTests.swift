@@ -25,6 +25,7 @@ final class ProfileTests: XCTestCase {
         "profile.bridge-alias-not-a-name.json", "profile.settings-path-and-items.json",
         "profile.setting-choice-without-choices.json", "profile.setting-number-without-step.json",
         "profile.setting-number-max-not-above-min.json", "profile.setting-toggle-with-min.json",
+        "profile.report-button-without-path.json",
     ]
 
     private func profiles(in folder: String) throws -> [URL] {
@@ -63,6 +64,15 @@ final class ProfileTests: XCTestCase {
                 XCTFail("\(name) is new: say whether the app refuses it or reads past it")
             }
         }
+    }
+
+    func testTheReportButtonNeedsAPageToOpen() throws {
+        func button(_ path: String) throws -> Profile.Features.Screenshot.Button? {
+            try Profile.decode(Data(contentsOf: Self.schema.appendingPathComponent(path))).reportButton
+        }
+        XCTAssertEqual(try button("examples/profile.example-server.json"), .init(label: "Feedback", icon: "document"))
+        XCTAssertNil(try button("not-valid/profile.report-button-without-path.json"))
+        XCTAssertNil(try button("examples/profile.example-desk.json"), "screenshot with no button")
     }
 
     func testTheStartPageIsTheMarkedOneElseTheFirst() throws {

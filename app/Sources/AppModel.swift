@@ -134,6 +134,7 @@ final class AppModel: ObservableObject {
         }
         store.current = id
         let host = PageHost(pairing: pairing, profile: profile, token: token, stopped: stopped)
+        host.shownChanged = { [weak self] in self?.tellState() }
         openHost = host
         micHeld = false
         tellPages()
@@ -250,7 +251,7 @@ final class AppModel: ObservableObject {
     /// What the open pairing shows now, as the channel's `state` event.
     func shownState() -> [String: Any]? {
         guard let host = openHost else { return nil }
-        return Channel.state(button: host.shown, url: host.path(of: host.shown),
+        return Channel.state(button: host.shown, url: host.path(of: host.shown), overlay: host.reportPath,
                              view: host.viewing != nil ? "image" : nil,
                              foreground: UIApplication.shared.applicationState != .background,
                              mic: micMode(host.pairing.id, profile: host.profile),

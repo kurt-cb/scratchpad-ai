@@ -70,7 +70,11 @@
       "max_mb": 25
     },
     "screenshot": {
-      "report_path": "/feedback"
+      "report_path": "/feedback",
+      "button": {
+        "label": "Feedback",
+        "icon": "document"
+      }
     },
     "bridge": {
       "alias": "ExampleShell"

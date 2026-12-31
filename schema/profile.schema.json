@@ -486,7 +486,31 @@
             "report_path": {
               "$ref": "#/$defs/path",
               "description": "A page the app grabs the screen for, just before it's shown."
+            },
+            "button": {
+              "type": "object",
+              "required": [
+                "label",
+                "icon"
+              ],
+              "additionalProperties": false,
+              "description": "The app's own button for report_path, on its bar. With it, the User-Agent of what the pages ask for has viewer-report/1.",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 16
+                },
+                "icon": {
+                  "$ref": "#/$defs/icon"
+                }
+              }
             }
+          },
+          "dependentRequired": {
+            "button": [
+              "report_path"
+            ]
           }
         },
         "bridge": {

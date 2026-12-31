@@ -265,7 +265,12 @@ struct ServerView: View {
                     }
                 }
             }
-            .accessibilityHidden(host.viewing != nil)
+            .accessibilityHidden(host.viewing != nil || host.reporting != nil)
+            .overlay {
+                if let report = host.reporting {
+                    reportPage(report)
+                }
+            }
             .overlay {
                 if let picture = host.viewing {
                     PictureView(picture: picture) {
@@ -293,6 +298,26 @@ struct ServerView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(host.words?.fix ?? "")
+        }
+    }
+
+    /// The report page over the pages, under a line that closes it.
+    private func reportPage(_ report: WKWebView) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(host.profile.reportButton?.label ?? "").font(.headline)
+                Spacer()
+                Button("Close") {
+                    host.closeReport()
+                    model.tellState()
+                }
+                .frame(minWidth: 64, minHeight: 44)
+                .accessibilityIdentifier("report-close")
+            }
+            .padding(.horizontal, 16)
+            .foregroundStyle(tint)
+            .background(Color(hex: host.profile.theme?.bar) ?? Color(.secondarySystemBackground))
+            WebPage(view: report).id(ObjectIdentifier(report))
         }
     }
 
@@ -400,6 +425,20 @@ struct ServerView: View {
                     .foregroundStyle(button.id == host.shown ? accent : tint)
                 }
                 .accessibilityIdentifier("button-\(button.id)")
+            }
+            if let button = host.profile.reportButton {
+                Button {
+                    host.report()
+                    model.tellState()
+                } label: {
+                    VStack(spacing: 2) {
+                        icon(button.icon)
+                        Text(button.label).font(.caption)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .foregroundStyle(host.reporting != nil ? accent : tint)
+                }
+                .accessibilityIdentifier("report")
             }
             ForEach(host.profile.talks) { button in
                 talkButton(button)

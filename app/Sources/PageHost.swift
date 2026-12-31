@@ -104,9 +104,13 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     @Published private(set) var ready = false
     /// The server's note over the page shown, until it's tapped or its seconds are over.
     @Published private(set) var note: Note?
+    /// Told when the report page closes itself.
+    var shownChanged: (() -> Void)?
     private var noteEnds: Task<Void, Never>?
     /// The server's picture over the page shown, until it's closed.
     @Published private(set) var viewing: Picture?
+    /// The report page over the pages, opened by the app's own button, until it's closed.
+    @Published private(set) var reporting: WKWebView?
     /// The last picture asked for or closed: one still being fetched before it is never shown.
     private var pictureTurn = 0
     /// The mic button now, which only the page shown hears as live. Nil when the profile has none.
@@ -189,9 +193,50 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     /// over the page goes.
     func show(_ id: String) {
         closePicture()
+        closeReport()
         let kept = views[id] != nil
         open(id)
         nowShown(id, at: nil, loading: !kept)
+    }
+
+    /// The person pressed the app's own report button: what's on the screen is pictured, and the report
+    /// page opens over the pages in a web view of its own, so a page that doesn't answer holds up
+    /// neither. With the report page open already, nothing changes.
+    func report() {
+        guard ready, !closed, reporting == nil, profile.reportButton != nil,
+              let path = profile.features.screenshot?.reportPath,
+              let url = pairing.address.url(Self.reportAddress(path, from: views[shown]?.url)) else { return }
+        let screen = onScreen()
+        closePicture()
+        let view = makeView(named: "report-page")
+        let page = ObjectIdentifier(view)
+        grabs.hold(Task { (screen?.pngData()).map { "data:image/png;base64," + $0.base64EncodedString() } }, for: page)
+        pictured.insert(page)
+        reporting = view
+        view.load(URLRequest(url: url))
+    }
+
+    /// The report page goes, and the pages are as they were.
+    func closeReport() {
+        guard let view = reporting else { return }
+        reporting = nil
+        letGo(view)
+    }
+
+    /// Where the open report page is, or nil when none is.
+    var reportPath: String? {
+        guard let reporting else { return nil }
+        if let now = reporting.url?.path, now.hasPrefix("/") { return now }
+        return profile.features.screenshot?.reportPath
+    }
+
+    /// The report page's path with the address of the page it's about, as `from`, without its fragment.
+    static func reportAddress(_ path: String, from page: URL?) -> String {
+        guard let page, var parts = URLComponents(url: page, resolvingAgainstBaseURL: true) else { return path }
+        parts.fragment = nil
+        let plain = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        guard let from = parts.string?.addingPercentEncoding(withAllowedCharacters: plain) else { return path }
+        return path + (path.contains("?") ? "&" : "?") + "from=" + from
     }
 
     /// A page button's page is the one shown now, at `path`, or where it was. When that's the report
@@ -330,6 +375,7 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         preparing?.cancel()
         dismissNote()
         closePicture()
+        closeReport()
         for id in Array(views.keys) {
             takeDown(id)
         }
@@ -426,11 +472,18 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         view.load(URLRequest(url: url))
     }
 
+    /// What the User-Agent says when the app has a report button of its own.
+    static let reports = "viewer-report/1"
+
     /// A web view in this pairing's store, under its rules, with the page bridge for the server's own
     /// frames, and with this host deciding its navigation.
     private func makeView(named name: String) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = store
+        if profile.reportButton != nil {
+            configuration.applicationNameForUserAgent =
+                [configuration.applicationNameForUserAgent, Self.reports].compactMap { $0 }.joined(separator: " ")
+        }
         if let rules { configuration.userContentController.add(rules) }
         let states = MicStates()
         PageBridge(profile).give(to: configuration.userContentController, origin: pairing.address.origin,
@@ -468,6 +521,9 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
         let url = navigationAction.request.url
         if Origin.allows(url, pairing.address) {
+            if webView === reporting, navigationAction.targetFrame?.isMainFrame == true, let url, leavesReport(url) {
+                return .cancel
+            }
             if navigationAction.targetFrame?.isMainFrame == true, let url { await grab(before: url, in: webView) }
             return .allow
         }
@@ -477,6 +533,18 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         stopped.add(entry)
         words = .words("A page tried to go to \(entry.url), and was stopped.", fix: reason)
         return .cancel
+    }
+
+    /// Whether the report page was going to another page: it's closed instead, onto the pages as they
+    /// were. One that never arrived says so.
+    private func leavesReport(_ url: URL) -> Bool {
+        guard let view = reporting, let report = profile.features.screenshot?.reportPath,
+              !ReportGrabs.covers(report, url.path) else { return false }
+        let came = arrived[ObjectIdentifier(view)] != nil
+        closeReport()
+        shownChanged?()
+        if !came { words = .words("This server didn't open its report page.", fix: "Try again in a moment.") }
+        return true
     }
 
     /// The page on the screen, pictured before a page goes to the profile's report page and kept for
@@ -573,7 +641,8 @@ final class PageHost: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     /// The server's own icons, fetched through the pinned key, drawn as templates the bar tints. One
     /// fetched already is kept.
     private func loadIcons() async {
-        let paths = Set(profile.buttons.map(\.icon).filter { $0.hasPrefix("/") && icons[$0] == nil })
+        let named = profile.buttons.map(\.icon) + [profile.reportButton?.icon].compactMap { $0 }
+        let paths = Set(named.filter { $0.hasPrefix("/") && icons[$0] == nil })
         for path in paths {
             guard let answer = try? await PairingClient().request(pairing.address, pin: pairing.pin, path: path),
                   answer.0 == 200, answer.1.count <= 64 * 1024, let image = UIImage(data: answer.1) else { continue }

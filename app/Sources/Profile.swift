@@ -143,7 +143,12 @@ struct Profile: Decodable, Equatable {
         struct AtPath: Decodable, Equatable { var path: String }
         struct Voice: Decodable, Equatable { var background: Bool? }
         struct Capture: Decodable, Equatable { var upload: String; var maxMb: Int? }
-        struct Screenshot: Decodable, Equatable { var reportPath: String? }
+        struct Screenshot: Decodable, Equatable {
+            /// The app's own button for the report page.
+            struct Button: Decodable, Equatable { var label: String; var icon: String }
+            var reportPath: String?
+            var button: Button?
+        }
         struct Bridge: Decodable, Equatable { var alias: String? }
         struct Finder: Decodable, Equatable { var addresses: String? }
 
@@ -296,6 +301,11 @@ struct Profile: Decodable, Equatable {
         buttons.filter { $0.path != nil }
     }
 
+    /// The app's own report button, when the profile has one and a page for it to open.
+    var reportButton: Features.Screenshot.Button? {
+        features.screenshot?.reportPath == nil ? nil : features.screenshot?.button
+    }
+
     /// The talk buttons, when the profile has somewhere to send the voice.
     var talks: [Button] {
         guard features.talk != nil else { return [] }
@@ -344,6 +354,7 @@ struct Profile: Decodable, Equatable {
             }
         }
         if let icon, icon.hasPrefix("/") { paths.append(icon) }
+        if let icon = reportButton?.icon, icon.hasPrefix("/") { paths.append(icon) }
         switch settings {
         case let .page(path)?: paths.append(path)
         case let .items(_, values)?: paths.append(values)

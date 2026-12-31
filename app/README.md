@@ -145,6 +145,10 @@ needed to change it.
     `screenshot({at: "report"})` gives it to the report page, once. It's never the
     report page itself: with that on the screen, or a page not loaded yet, it's the last other
     page shown. It's let go when the page leaves.
+  - **The report button,** when the profile has `screenshot.button` and `report_path`, is on the bar. A
+    press pictures the window where the pages are (`drawHierarchy`, which asks nothing of the page), and
+    opens the report page over them in a web view of its own, with a Close. So both work while the shown
+    page doesn't answer. Every web view's User-Agent then ends with `viewer-report/1`.
   - It has no `uploaded()`: WebKit gives a page its photo itself, and the app keeps no copy.
   - Each frame of the server's has it before its own scripts run. A frame of another origin has none,
     nor does a sandboxed one or a page reached by a redirect off the server.
@@ -155,7 +159,7 @@ needed to change it.
   - If WebKit can't compile those rules, no page opens, and the app says why.
 
 **Not yet:**
-- the channel's `overlay`, and its `view` for a PDF or plain text;
+- the channel's `overlay` command, and its `view` for a PDF or plain text;
 - open mic on the talk path;
 - looking for a paired server by Bonjour again when its address changes;
 - removing a forgotten pairing's web data store at once while another pairing's page loads. WebKit

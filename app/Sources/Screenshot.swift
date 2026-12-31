@@ -18,11 +18,13 @@ struct Screenshot {
     let height: Int
     let button: String
     let url: String
+    /// The path of the page over the shown one, which the picture is then of.
+    var overlay: String? = nil
 
     /// The result's `screenshot_data`.
     var data: [String: Any] {
         ["image": jpeg.base64EncodedString(), "width": width, "height": height, "button": button, "url": url,
-         "overlay": NSNull(), "view": NSNull()]
+         "overlay": overlay.map { $0 as Any } ?? NSNull(), "view": NSNull()]
     }
 
     /// A picture as a JPEG whose longer side is at most `side` pixels, and never larger than the
@@ -61,6 +63,12 @@ struct ReportGrabs {
         case opens
         case within
         case elsewhere
+    }
+
+    /// Whether a path is the report page's, or one below it.
+    static func covers(_ report: String, _ path: String) -> Bool {
+        move(from: nil, to: path, report: report) == .opens
+            || path.hasPrefix(report.hasSuffix("/") ? report : report + "/")
     }
 
     private var held: [ObjectIdentifier: Task<String?, Never>] = [:]
@@ -108,12 +116,28 @@ extension PageHost {
         }
     }
 
-    /// The shown page as it looks now, with its button and path, or why there's no picture of it.
+    /// What's on the screen where the pages are, as the screen has it now: nothing is asked of the page,
+    /// so one that doesn't answer is pictured too. Nil when no page is on the screen.
+    func onScreen() -> UIImage? {
+        guard let page = view(shown), let window = page.window, page.bounds.width >= 1, page.bounds.height >= 1
+        else { return nil }
+        let place = page.convert(page.bounds, to: window)
+        var drawn = false
+        let picture = UIGraphicsImageRenderer(size: place.size).image { _ in
+            drawn = window.drawHierarchy(in: window.bounds.offsetBy(dx: -place.minX, dy: -place.minY),
+                                         afterScreenUpdates: false)
+        }
+        return drawn ? picture : nil
+    }
+
+    /// The page on the screen as it looks now, the report page over it or the shown one, with the shown
+    /// button and its path, or why there's no picture of it.
     func screenshot(side: Int) async -> Result<Screenshot, ViewerError> {
         let button = shown
-        guard let page = view(button), page.bounds.width >= 1, page.bounds.height >= 1 else {
+        guard let page = reporting ?? view(button), page.bounds.width >= 1, page.bounds.height >= 1 else {
             return .failure(.words("No page is shown yet.", fix: "Ask again in a moment."))
         }
+        let overlay = reportPath
         let url = path(of: button)
         let image: UIImage
         do {
@@ -124,6 +148,7 @@ extension PageHost {
         guard let made = Screenshot.encode(image, side: side) else {
             return .failure(.words("The page's picture is too large to send.", fix: nil))
         }
-        return .success(Screenshot(jpeg: made.jpeg, width: made.width, height: made.height, button: button, url: url))
+        return .success(Screenshot(jpeg: made.jpeg, width: made.width, height: made.height, button: button, url: url,
+                                   overlay: overlay))
     }
 }
