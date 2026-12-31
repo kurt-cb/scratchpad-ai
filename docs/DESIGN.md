@@ -313,7 +313,7 @@ Bearer.
 | `note` | `text`, `seconds`? | a short note over what's shown; a new one replaces the one before | |
 | `screenshot` | `max_px`? | what the app shows now, without its bar | `screenshot_data`: a JPEG, in base64 |
 | `capture` | `prompt`, `caption`? | the prompt, with the camera and Cancel; the person's photo goes to `capture.upload` | `capture_data`: the upload's answer, or null and why |
-| `play` | `audio`, `text`?, `urgency`, `alarm`, `silenceable`, `line`? | plays the line (below) | `play_data`: `played`, `muted` or `failed`, with why |
+| `play` | `audio`, `text`?, `urgency`, `alarm`, `silenceable`, `line`?, `if_no_sound`? | plays the line (below) | `play_data`: `played`, `muted` or `failed`, with why |
 | `stop_audio` | | stops what's playing | |
 | `reload` | `button`? | loads that page again, or every page | |
 | `profile` | | asks for the profile again, and applies it, as section 2's `revision` says | |
@@ -361,6 +361,9 @@ Bearer.
   answered `failed`, and no part of it is played.
 - A server may make the sound only once it's asked for. The app waits a minute for an ordinary
   line's sound to begin to arrive, and less for an alarm's.
+- With `if_no_sound: "tone_and_text"`, if the alarm's sound can't be had or doesn't finish in time,
+  the app sounds a tone and says `text` in the device's own voice. A server gives it only with an
+  `alarm` that has a `text`.
 - An alarm ends an ordinary line that's playing, or whose sound is still being fetched. That line is
   answered `failed`, with why.
 

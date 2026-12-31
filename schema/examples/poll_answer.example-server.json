@@ -49,7 +49,8 @@
         "urgency": "danger",
         "alarm": true,
         "silenceable": false,
-        "line": 1042
+        "line": 1042,
+        "if_no_sound": "tone_and_text"
       }
     },
     {

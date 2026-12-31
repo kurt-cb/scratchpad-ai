@@ -457,6 +457,24 @@
           "type": "integer",
           "minimum": 0,
           "description": "The server's own number for the line."
+        },
+        "if_no_sound": {
+          "enum": [
+            "tone_and_text"
+          ],
+          "description": "If the alarm's sound can't be had or doesn't finish in time, the app sounds a tone and says text in the device's own voice."
+        }
+      },
+      "dependentSchemas": {
+        "if_no_sound": {
+          "required": [
+            "text"
+          ],
+          "properties": {
+            "alarm": {
+              "const": true
+            }
+          }
         }
       }
     },

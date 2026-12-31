@@ -1,0 +1,19 @@
+{
+  "ok": true,
+  "epoch": "e",
+  "seq": 1,
+  "commands": [
+    {
+      "seq": 1,
+      "id": "c1",
+      "cmd": "play",
+      "args": {
+        "audio": "/a.wav",
+        "urgency": "danger",
+        "alarm": true,
+        "silenceable": false,
+        "if_no_sound": "tone_and_text"
+      }
+    }
+  ]
+}
