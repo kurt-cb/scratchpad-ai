@@ -270,6 +270,221 @@ final class VoiceTests: XCTestCase {
         guard case let .refused(words, _) = await voice.play(["text": "Hello."]) else { return XCTFail("taken") }
         XCTAssertEqual(words, "The line names no sound on this server.")
     }
+
+    // An alarm the server marks `if_no_sound`, whose sound doesn't come.
+
+    private let marked: [String: Any] = ["audio": "/viewer/voice/9.wav", "text": " Smoke in the hall. ", "urgency": "danger",
+                                         "alarm": true, "silenceable": false, "if_no_sound": "tone_and_text"]
+
+    @MainActor
+    private func player(_ own: OwnVoice, within: TimeInterval = 0.3, takeSound: @escaping (Bool, Bool) throws -> Void = { _, _ in },
+                        volume: @escaping () -> Float = { 1 }, fetch: @escaping VoicePlayer.Fetch) -> VoicePlayer {
+        VoicePlayer(fetch: fetch, speakerOn: { true }, giveBack: {}, takeSound: takeSound, volume: volume,
+                    ownVoice: own, wholeWithin: within, notifications: NotificationCenter())
+    }
+
+    /// Plays a line: its result and why.
+    @MainActor
+    private func outcome(_ voice: VoicePlayer, _ args: [String: Any]) async -> (String, String) {
+        guard case let .done(data) = await voice.play(args) else { return ("refused", "") }
+        return (data?["result"] as? String ?? "", data?["why"] as? String ?? "")
+    }
+
+    func testOnlyAMarkedAlarmWithWordsIsSaidInTheIPadsOwnVoice() {
+        XCTAssertEqual(VoiceLine(marked)?.ownWords, "Smoke in the hall.")
+        for change in [["if_no_sound": "silence"], ["if_no_sound": NSNull()], ["alarm": false], ["text": "  "], ["text": NSNull()]] as [[String: Any]] {
+            XCTAssertNil(VoiceLine(marked.merging(change) { _, new in new })?.ownWords, "\(change)")
+        }
+        XCTAssertEqual(VoiceLine.wholeWithin, 8)
+    }
+
+    @MainActor
+    func testAMarkedAlarmsFailedFetchIsAToneAndItsWords() async {
+        let own = StandInVoice()
+        let voice = player(own) { _ in throw ViewerError.words("The server has no such line.", fix: nil) }
+        let (result, why) = await outcome(voice, marked)
+        XCTAssertEqual(result, "played")
+        XCTAssertEqual(why, "The iPad sounded a tone and said the words in its own voice, since the line's own sound was missing: The server has no such line.")
+        XCTAssertEqual(own.sounded, ["tone", "Smoke in the hall."])
+        XCTAssertNil(voice.current, "its turn is over")
+    }
+
+    @MainActor
+    func testAnAlarmWithoutTheMarkFailsAsItDidAndIsWaitedForPastTheLimit() async {
+        let own = StandInVoice()
+        let voice = player(own, within: 0.05) { _ in
+            try await Task.sleep(nanoseconds: 400_000_000)
+            throw ViewerError.words("The server has no such line.", fix: nil)
+        }
+        let (result, why) = await outcome(voice, marked.filter { $0.key != "if_no_sound" })
+        XCTAssertEqual(result, "failed")
+        XCTAssertEqual(why, "The server has no such line.")
+        XCTAssertEqual(own.sounded, [])
+    }
+
+    @MainActor
+    func testASoundInATrickleIsGivenUpOnAtTheLimit() async {
+        let own = StandInVoice(), came = Played()
+        let voice = player(own) { _ in
+            var sound = Data()
+            for _ in 0..<600 {
+                try await Task.sleep(nanoseconds: 50_000_000)
+                sound.append(0)
+            }
+            came.lines.append("whole")
+            return sound
+        }
+        let began = Date()
+        let (result, why) = await outcome(voice, marked)
+        XCTAssertLessThan(Date().timeIntervalSince(began), 10)
+        XCTAssertEqual(result, "played")
+        XCTAssertTrue(why.contains("It didn't come whole within"), why)
+        XCTAssertEqual(own.sounded, ["tone", "Smoke in the hall."])
+        XCTAssertEqual(came.lines, [], "the fetch was ended")
+    }
+
+    @MainActor
+    func testASoundThatComesOnceTheToneHasBegunIsNeverPlayed() async {
+        let own = StandInVoice(), gate = Gate()
+        // A fetch that takes no notice of being ended, so its sound does come.
+        let voice = player(own) { _ in
+            await gate.opened()
+            return DeviceVoice.toneSound
+        }
+        own.onTone = {
+            gate.open()
+            for _ in 0..<1000 { await Task.yield() }
+        }
+        let (result, why) = await outcome(voice, marked)
+        XCTAssertEqual(result, "played")
+        XCTAssertTrue(why.contains("in its own voice"), why)
+        XCTAssertEqual(own.sounded, ["tone", "Smoke in the hall."])
+        XCTAssertNil(voice.current)
+    }
+
+    @MainActor
+    func testAMarkedAlarmsSoundTheIPadCantPlayIsAToneAndItsWords() async {
+        let own = StandInVoice()
+        let voice = player(own) { _ in Data("not a sound".utf8) }
+        let (result, why) = await outcome(voice, marked)
+        XCTAssertEqual(result, "played")
+        XCTAssertTrue(why.contains("isn't WAV or MPEG"), why)
+        XCTAssertEqual(own.sounded, ["tone", "Smoke in the hall."])
+    }
+
+    @MainActor
+    func testWordsThatArentSaidAreFailedAndAMissingToneStillHasThem() async {
+        let mute = StandInVoice()
+        mute.says = false
+        let failed = await outcome(player(mute) { _ in throw URLError(.timedOut) }, marked)
+        XCTAssertEqual(failed.0, "failed")
+        XCTAssertTrue(failed.1.contains("didn't say the words"), failed.1)
+        let toneless = StandInVoice()
+        toneless.tones = false
+        let said = await outcome(player(toneless) { _ in throw URLError(.timedOut) }, marked)
+        XCTAssertEqual(said.0, "played")
+        XCTAssertTrue(said.1.contains("with no tone"), said.1)
+        XCTAssertEqual(toneless.sounded, ["tone", "Smoke in the hall."])
+    }
+
+    @MainActor
+    func testStoppedDuringItsFetchOrItsToneAnAlarmSaysNothing() async {
+        let own = StandInVoice(), asked = Played()
+        let fetching = player(own, within: 30) { _ in
+            asked.lines.append("asked")
+            try await Task.sleep(nanoseconds: 60_000_000_000)
+            return Data()
+        }
+        let line = Task { await self.outcome(fetching, self.marked) }
+        for _ in 0..<1000 where asked.lines.isEmpty { await Task.yield() }
+        fetching.stop()
+        let first = await line.value
+        XCTAssertEqual(first.0, "failed")
+        XCTAssertEqual(first.1, "It was stopped.")
+        XCTAssertEqual(own.sounded, [])
+
+        let toning = player(own) { _ in throw URLError(.timedOut) }
+        own.onTone = { toning.stop() }
+        let second = await outcome(toning, marked)
+        XCTAssertEqual(second.0, "failed")
+        XCTAssertEqual(second.1, "It was stopped.")
+        XCTAssertEqual(own.sounded, ["tone"], "no words after the stop")
+        XCTAssertEqual(own.stops, 2)
+    }
+
+    @MainActor
+    func testNoOwnVoiceWhenAnotherAppHoldsTheSoundOrTheVolumeIsDown() async {
+        let own = StandInVoice()
+        let held = player(own, takeSound: { _, _ in throw URLError(.unknown) }) { _ in throw URLError(.timedOut) }
+        let first = await outcome(held, marked)
+        XCTAssertEqual(first.0, "failed")
+        XCTAssertTrue(first.1.contains("another app holds its sound"), first.1)
+        var volume: Float = 1
+        let turnedDown = player(own, volume: { volume }) { _ in
+            volume = 0
+            throw URLError(.timedOut)
+        }
+        let second = await outcome(turnedDown, marked)
+        XCTAssertEqual(second.0, "muted")
+        XCTAssertEqual(second.1, "The iPad's volume is at zero.")
+        XCTAssertEqual(own.sounded, [])
+    }
+
+    func testTheToneIsASoundTheIPadReads() throws {
+        XCTAssertEqual(try AVAudioPlayer(data: DeviceVoice.toneSound).duration, 0.9, accuracy: 0.01)
+    }
+
+    @MainActor
+    func testStoppingTheIPadsOwnVoiceEndsWhatItSays() async {
+        let own = DeviceVoice()
+        let saying = Task { await own.say("One, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve.") }
+        for _ in 0..<100 { await Task.yield() }
+        own.stop()
+        let whole = await saying.value
+        XCTAssertFalse(whole)
+        own.stop()
+    }
+}
+
+/// The iPad's own voice, stood in for: what it was asked to sound, in order.
+@MainActor
+private final class StandInVoice: OwnVoice {
+    var sounded: [String] = []
+    var stops = 0
+    var tones = true
+    var says = true
+    var onTone: () async -> Void = {}
+
+    func tone() async -> Bool {
+        sounded.append("tone")
+        await onTone()
+        return tones
+    }
+
+    func say(_ words: String) async -> Bool {
+        sounded.append(words)
+        return says
+    }
+
+    func stop() { stops += 1 }
+}
+
+/// Holds whoever waits at it until it's opened.
+@MainActor
+private final class Gate {
+    private var isOpen = false
+    private var waiting: CheckedContinuation<Void, Never>?
+
+    func opened() async {
+        if isOpen { return }
+        await withCheckedContinuation { waiting = $0 }
+    }
+
+    func open() {
+        isOpen = true
+        waiting?.resume()
+        waiting = nil
+    }
 }
 
 /// The lines played, in order, kept by reference for the tasks that play them.

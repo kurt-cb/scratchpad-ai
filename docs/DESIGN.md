@@ -362,8 +362,9 @@ Bearer.
 - A server may make the sound only once it's asked for. The app waits a minute for an ordinary
   line's sound to begin to arrive, and less for an alarm's.
 - With `if_no_sound: "tone_and_text"`, if the alarm's sound can't be had or doesn't finish in time,
-  the app sounds a tone and says `text` in the device's own voice. A server gives it only with an
-  `alarm` that has a `text`.
+  the app sounds a tone and says `text` in the device's own voice. That's answered `played`, with
+  why, once the words are said, and `failed` if they couldn't be. A sound that comes later is never
+  played. A server gives it only with an `alarm` that has a `text`.
 - An alarm ends an ordinary line that's playing, or whose sound is still being fetched. That line is
   answered `failed`, with why.
 

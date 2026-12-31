@@ -95,8 +95,13 @@ needed to change it.
     before every ordinary line waiting, after the alarms already waiting. An alarm playing isn't
     ended for another. `stop_audio` ends the line playing and those waiting.
   - An ordinary line's sound is waited for up to a minute, since a server may make it only once
-    it's asked for, and an alarm's for 20 seconds. An alarm doesn't wait for an ordinary line's
-    sound to come: that fetch ends at once.
+    it's asked for, and an alarm's for 20 seconds. With `if_no_sound`, an alarm's whole sound has
+    8 seconds to come.
+  - If that sound doesn't come whole in time, can't be fetched or can't be played, the app sounds a
+    tone and says the alarm's `text` in the iPad's own voice. That's answered `played`, with why,
+    once the words are said, and `failed` if they couldn't be. A sound that comes later is never
+    played. Without `if_no_sound`, the alarm is answered `failed`.
+  - An alarm doesn't wait for an ordinary line's sound to come: that fetch ends at once.
   - A line is fetched through the key and played as it is. The server says whether it's an alarm
     and whether the speaker switch may silence it. A line that doesn't sound is answered `muted`
     or `failed`, with why.

@@ -5,12 +5,17 @@ import Foundation
 /// and whether the speaker switch may keep it from playing; the app keeps no alarm rules of its own.
 /// A line is fetched through the pinned key and played as it is, WAV or MPEG. A line the switch
 /// silences, or the platform keeps from sounding, is answered `muted` with why, never `played`.
+/// For an alarm the server marks so, a tone and the line's words in the iPad's own voice take the
+/// place of a sound that doesn't come.
 ///
 /// References: docs/DESIGN.md, section 3
 struct VoiceLine {
     let audio: String
     let alarm: Bool
     let silenceable: Bool
+    /// The words the iPad says itself, after a tone, when the line's sound doesn't come; nil when the
+    /// server doesn't ask for that.
+    let ownWords: String?
 
     /// The `play` command's line, or nil when its args aren't the contract's.
     init?(_ args: [String: Any]) {
@@ -18,11 +23,17 @@ struct VoiceLine {
         self.audio = audio
         alarm = (args["alarm"] as? Bool) ?? false
         silenceable = (args["silenceable"] as? Bool) ?? !alarm
+        let text = (args["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        ownWords = alarm && args["if_no_sound"] as? String == "tone_and_text" && !text.isEmpty ? text : nil
     }
 
     /// How long its sound is waited for, in seconds. A server may make a long line's sound only once
     /// it's asked for. An alarm that can't be fetched is said to have failed sooner.
     var wait: TimeInterval { alarm ? 20 : 60 }
+
+    /// How long an alarm's whole sound has to come, in seconds, when the iPad's own voice can say it
+    /// instead.
+    static let wholeWithin: TimeInterval = 8
 
     /// Whether it plays, or why not: the switch silences only a line the server lets it silence, and
     /// nothing sounds at zero volume.
@@ -48,6 +59,15 @@ struct VoiceLine {
 
 /// The app's hold on the iPad's sound.
 enum SoundSession {
+    /// Takes the iPad's sound for a line.
+    static func take(alarm: Bool, micRunning: Bool) throws {
+        let session = AVAudioSession.sharedInstance()
+        if !VoiceLine.keeps(session.category, micRunning: micRunning) {
+            try session.setCategory(.playback, mode: .spokenAudio, options: alarm ? [] : [.duckOthers])
+        }
+        try session.setActive(true)
+    }
+
     /// Gives the iPad's sound back once no line plays and no mic runs: other apps' sound, lowered or
     /// stopped for a line or the mic, comes back.
     static func giveBack() {
@@ -58,7 +78,8 @@ enum SoundSession {
 /// Plays one line at a time, in the order they come. An alarm ends an ordinary line playing and
 /// goes before the ordinary lines waiting; `stop_audio` ends the line playing and those waiting.
 /// A line ended while its sound is still being fetched gives its turn up at once.
-/// A line ended so is answered `failed`, saying why. When the last line's turn is over and no mic
+/// A line ended so is answered `failed`, saying why. An alarm's tone and words in the iPad's own voice
+/// are part of its turn, and end as its sound does. When the last line's turn is over and no mic
 /// runs, the iPad's sound is given back.
 @MainActor
 final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
@@ -80,6 +101,10 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
     private let speakerOn: () -> Bool
     private let micRunning: () -> Bool
     private let giveBack: () -> Void
+    private let takeSound: (_ alarm: Bool, _ micRunning: Bool) throws -> Void
+    private let volume: () -> Float
+    private let ownVoice: OwnVoice
+    private let wholeWithin: TimeInterval
     private var player: AVAudioPlayer?
     private var finished: CheckedContinuation<[String: Any], Never>?
     /// The line whose turn it is, and those waiting, alarms first.
@@ -87,15 +112,23 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
     private(set) var waiting: [Turn] = []
 
     /// `notifications` is where the iPad says another sound took its speaker: the default centre.
-    /// `giveBack` gives the iPad's sound back: `SoundSession.giveBack`.
+    /// `giveBack` gives the iPad's sound back, and `takeSound` takes it for a line: `SoundSession`'s.
+    /// `wholeWithin` is how long an alarm's whole sound has before `ownVoice` says it.
     init(fetch: @escaping Fetch, speakerOn: @escaping () -> Bool,
          micRunning: @escaping () -> Bool = { false },
          giveBack: @escaping () -> Void = SoundSession.giveBack,
+         takeSound: @escaping (_ alarm: Bool, _ micRunning: Bool) throws -> Void = SoundSession.take,
+         volume: @escaping () -> Float = { AVAudioSession.sharedInstance().outputVolume },
+         ownVoice: OwnVoice? = nil, wholeWithin: TimeInterval = VoiceLine.wholeWithin,
          notifications: NotificationCenter = .default) {
         self.fetch = fetch
         self.speakerOn = speakerOn
         self.micRunning = micRunning
         self.giveBack = giveBack
+        self.takeSound = takeSound
+        self.volume = volume
+        self.ownVoice = ownVoice ?? DeviceVoice()
+        self.wholeWithin = wholeWithin
         super.init()
         notifications.addObserver(self, selector: #selector(interruption(_:)),
                                   name: AVAudioSession.interruptionNotification, object: nil)
@@ -112,39 +145,65 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
 
     func play(_ args: [String: Any]) async -> ChannelOutcome {
         guard let line = VoiceLine(args) else { return .refused("The line names no sound on this server.", fix: nil) }
-        let session = AVAudioSession.sharedInstance()
-        if let why = line.muted(speakerOn: speakerOn(), volume: session.outputVolume) {
+        if let why = line.muted(speakerOn: speakerOn(), volume: volume()) {
             return .done(VoiceLine.data("muted", why: why))
         }
         let turn = Turn(alarm: line.alarm)
         guard await take(turn) else { return .done(VoiceLine.data("failed", why: turn.stopped ?? "It was stopped.")) }
         defer { pass(turn) }
-        let sound: Data
-        switch await self.sound(of: line, for: turn) {
-        case let .ready(data): sound = data
-        case let .none(why): return .done(VoiceLine.data("failed", why: why))
+        let fetched = await sound(of: line, for: turn)
+        if case let .none(why) = fetched, line.ownWords == nil || turn.stopped != nil {
+            return .done(VoiceLine.data("failed", why: why))
         }
         do {
-            if !VoiceLine.keeps(session.category, micRunning: micRunning()) {
-                try session.setCategory(.playback, mode: .spokenAudio, options: line.alarm ? [] : [.duckOthers])
-            }
-            try session.setActive(true)
+            try takeSound(line.alarm, micRunning())
         } catch {
             return .done(VoiceLine.data("failed", why: "The iPad didn't give this app its speaker: another app holds its sound, such as a call."))
         }
+        let missing: String
+        switch fetched {
+        case let .ready(sound):
+            let data = await played(sound)
+            guard line.ownWords != nil, turn.stopped == nil, data["result"] as? String == "failed" else { return .done(data) }
+            missing = data["why"] as? String ?? "The line's sound didn't play."
+        case let .none(why): missing = why
+        }
+        return .done(await inOwnVoice(line, for: turn, since: missing))
+    }
+
+    /// Plays a line's sound to its end: the result's data.
+    private func played(_ sound: Data) async -> [String: Any] {
         do {
             let p = try AVAudioPlayer(data: sound)
             p.delegate = self
             player = p
             guard p.play() else {
                 player = nil
-                return .done(VoiceLine.data("failed", why: "The iPad wouldn't play the line."))
+                return VoiceLine.data("failed", why: "The iPad wouldn't play the line.")
             }
         } catch {
             player = nil
-            return .done(VoiceLine.data("failed", why: "The line's sound isn't WAV or MPEG the iPad can play."))
+            return VoiceLine.data("failed", why: "The line's sound isn't WAV or MPEG the iPad can play.")
         }
-        return .done(await withCheckedContinuation { finished = $0 })
+        return await withCheckedContinuation { finished = $0 }
+    }
+
+    /// Sounds a tone and says an alarm's words in the iPad's own voice, since its sound is missing:
+    /// `played` with why, once the words are said to their end.
+    private func inOwnVoice(_ line: VoiceLine, for turn: Turn, since missing: String) async -> [String: Any] {
+        if let why = line.muted(speakerOn: speakerOn(), volume: volume()) { return VoiceLine.data("muted", why: why) }
+        let toned = await ownVoice.tone()
+        if let why = turn.stopped { return VoiceLine.data("failed", why: why) }
+        let said = await ownVoice.say(line.ownWords ?? "")
+        if let why = turn.stopped { return VoiceLine.data("failed", why: why) }
+        let how: String
+        switch (toned, said) {
+        case (true, true): how = "The iPad sounded a tone and said the words in its own voice"
+        case (false, true): how = "The iPad said the words in its own voice, with no tone before them"
+        case (true, false): how = "The iPad sounded a tone, but its own voice didn't say the words"
+        case (false, false): how = "Neither the iPad's tone nor its own voice sounded"
+        }
+        return VoiceLine.data(said ? "played" : "failed", why: String("\(how), since the line's own sound was missing: \(missing)".prefix(1000)))
     }
 
     enum Fetched {
@@ -152,18 +211,54 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
         case none(why: String)
     }
 
-    /// A line's sound, or why there's none: the line's end, when it's ended first.
+    /// A line's sound, or why there's none: the line's end, when it's ended first. One the iPad's own
+    /// voice can say has `wholeWithin` to come whole, and is given up on then.
     func sound(of line: VoiceLine, for turn: Turn) async -> Fetched {
         if let why = turn.stopped { return .none(why: why) }
         let fetching = Task { try await fetch(line) }
         turn.fetching = fetching
         defer { turn.fetching = nil }
         do {
-            let sound = try await withTaskCancellationHandler { try await fetching.value } onCancel: { fetching.cancel() }
+            let sound = try await withTaskCancellationHandler {
+                if line.ownWords == nil { return try await fetching.value }
+                return try await whole(fetching)
+            } onCancel: { fetching.cancel() }
             if let why = turn.stopped { return .none(why: why) }
             return .ready(sound)
         } catch {
             return .none(why: turn.stopped ?? (error as? ViewerError)?.words ?? "The line's sound couldn't be fetched.")
+        }
+    }
+
+    /// A fetch's sound, or an error once `wholeWithin` has passed, whatever has come by then. What
+    /// comes later is dropped.
+    private func whole(_ fetching: Task<Data, Error>) async throws -> Data {
+        let first = First()
+        let limit = wholeWithin
+        return try await withCheckedThrowingContinuation { c in
+            first.waiting = c
+            let clock = Task { @MainActor in
+                try await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
+                first.answer(.failure(ViewerError.words("It didn't come whole within \(Int(limit)) seconds.", fix: nil)))
+                fetching.cancel()
+            }
+            Task { @MainActor in
+                let result = await fetching.result
+                clock.cancel()
+                first.answer(result)
+            }
+        }
+    }
+
+    /// Takes the first answer that comes, and drops the rest.
+    @MainActor
+    private final class First {
+        var waiting: CheckedContinuation<Data, Error>?
+
+        func answer(_ result: Result<Data, Error>) {
+            let c = waiting
+            waiting = nil
+            c?.resume(with: result)
         }
     }
 
@@ -229,11 +324,14 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
         next.go = nil
     }
 
-    /// Ends a line: one fetching its sound stops fetching, and one playing stops now.
+    /// Ends a line: one fetching its sound stops fetching, and one playing, or being said in the
+    /// iPad's own voice, stops now.
     private func end(_ turn: Turn, why: String) {
         turn.stopped = why
         turn.fetching?.cancel()
-        guard current === turn, let p = player else { return }
+        guard current === turn else { return }
+        ownVoice.stop()
+        guard let p = player else { return }
         p.stop()
         player = nil
         finish(VoiceLine.data("failed", why: why))
