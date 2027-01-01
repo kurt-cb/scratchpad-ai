@@ -36,6 +36,21 @@ enum SoundLimit {
             if !Task.isCancelled { then() }
         }
     }
+
+    /// Does `then` once a sound that began now is past its length by `slack`, and didn't move on in
+    /// that time, unless it's cancelled first. One that still moves on is looked at again each `slack`.
+    @MainActor
+    static func past(_ p: AVAudioPlayer, slack: TimeInterval, _ then: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(length(p.duration) * 1_000_000_000))
+            while !Task.isCancelled {
+                let place = p.currentTime
+                try? await Task.sleep(nanoseconds: UInt64(slack * 1_000_000_000))
+                if Task.isCancelled { return }
+                if p.currentTime <= place { return then() }
+            }
+        }
+    }
 }
 
 /// The iPad's own voice, in the language its owner chose, and a tone the app makes. Neither needs
@@ -73,7 +88,7 @@ final class DeviceVoice: NSObject, OwnVoice, AVAudioPlayerDelegate, AVSpeechSynt
             player = nil
             return false
         }
-        limit = SoundLimit.after(SoundLimit.length(p.duration) + slack) { [weak self] in
+        limit = SoundLimit.past(p, slack: slack) { [weak self] in
             if let self, self.player === p { self.stop() }
         }
         return await withCheckedContinuation { finished = $0 }

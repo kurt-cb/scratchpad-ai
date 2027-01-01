@@ -478,6 +478,40 @@ final class VoiceTests: XCTestCase {
     }
 
     @MainActor
+    func testALineThatStillMovesOnIsNotCutOffAtItsLimit() async {
+        for ends in [true, false] {
+            var made: MovingPlayer?
+            let voice = VoicePlayer(fetch: { _ in DeviceVoice.toneSound }, speakerOn: { true }, giveBack: {}, takeSound: { _, _ in },
+                                    volume: { 1 }, ownVoice: StandInVoice(), makePlayer: {
+                                        let p = try MovingPlayer(data: $0)
+                                        p.ends = ends
+                                        made = p
+                                        return p
+                                    }, slack: 0.5, notifications: NotificationCenter())
+            let began = Date()
+            let (result, why) = await outcome(voice, ordinary)
+            // Its length and the slack are 1.4 seconds.
+            XCTAssertGreaterThan(Date().timeIntervalSince(began), MovingPlayer.moves - 0.1)
+            XCTAssertLessThan(Date().timeIntervalSince(began), 20)
+            XCTAssertEqual(result, ends ? "played" : "failed")
+            if !ends { XCTAssertEqual(why, VoicePlayer.endlessWhy) }
+            XCTAssertEqual(made?.stopped, !ends, "it's stopped only once it no longer moves on")
+            XCTAssertNil(voice.current)
+        }
+    }
+
+    @MainActor
+    func testAToneThatStillMovesOnIsNotCutOffAtItsLimit() async {
+        let own = DeviceVoice(makePlayer: {
+            let p = try MovingPlayer(data: $0)
+            p.ends = true
+            return p
+        }, slack: 0.5)
+        let whole = await own.tone()
+        XCTAssertTrue(whole)
+    }
+
+    @MainActor
     func testTheWordsAreSaidWhenTheTonesEndIsNeverTold() async {
         let speaker = StandInSynthesizer()
         speaker.ends = true
@@ -536,6 +570,28 @@ private class EndlessPlayer: AVAudioPlayer {
 private final class EndingPlayer: EndlessPlayer {
     override func play() -> Bool {
         delegate?.audioPlayerDidFinishPlaying?(self, successfully: true)
+        return true
+    }
+}
+
+/// A player whose sound moves on for longer than the length it gives, and then says that it ended,
+/// or never does.
+private final class MovingPlayer: EndlessPlayer {
+    static let moves: TimeInterval = 3
+    var ends = false
+    private var began = Date()
+
+    override var currentTime: TimeInterval {
+        get { min(Date().timeIntervalSince(began), Self.moves) }
+        set { _ = newValue }
+    }
+
+    override func play() -> Bool {
+        began = Date()
+        guard ends else { return true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.moves) {
+            self.delegate?.audioPlayerDidFinishPlaying?(self, successfully: true)
+        }
         return true
     }
 }

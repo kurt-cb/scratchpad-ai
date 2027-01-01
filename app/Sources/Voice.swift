@@ -117,7 +117,7 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
     /// `notifications` is where the iPad says another sound took its speaker: the default centre.
     /// `giveBack` gives the iPad's sound back, and `takeSound` takes it for a line: `SoundSession`'s.
     /// `wholeWithin` is how long an alarm's whole sound has before `ownVoice` says it.
-    /// `slack` is how far over its own length a line's sound may run.
+    /// `slack` is how far over its own length a line's sound may run once it no longer moves on.
     init(fetch: @escaping Fetch, speakerOn: @escaping () -> Bool,
          micRunning: @escaping () -> Bool = { false },
          giveBack: @escaping () -> Void = SoundSession.giveBack,
@@ -192,7 +192,7 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
                 player = nil
                 return VoiceLine.data("failed", why: "The iPad wouldn't play the line.")
             }
-            limit = SoundLimit.after(SoundLimit.length(p.duration) + slack) { [weak self] in
+            limit = SoundLimit.past(p, slack: slack) { [weak self] in
                 guard let self, self.player === p else { return }
                 p.stop()
                 self.player = nil

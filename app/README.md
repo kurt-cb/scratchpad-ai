@@ -102,9 +102,11 @@ needed to change it.
     once the words are said, and `failed` if they couldn't be. A sound that comes later is never
     played. Without `if_no_sound`, the alarm is answered `failed`.
   - An alarm doesn't wait for an ordinary line's sound to come: that fetch ends at once.
-  - A sound whose end iOS never tells is given up on 5 seconds past its own length, and the line is
-    answered `failed`. The app's tone has the same limit, and the words are said all the same. The
-    iPad's own voice has 5 seconds to begin, and 5 more than its words should take.
+  - A sound whose end iOS never tells is given up on 5 seconds past its own length, or later if it
+    still moves on, and the line is answered `failed`. An alarm marked `if_no_sound` then has the
+    tone and its words instead, and is answered as above. The app's tone has the same limit, and the
+    words are said all the same. The iPad's own voice has 5 seconds to begin, and 5 more than its
+    words should take.
   - A line is fetched through the key and played as it is. The server says whether it's an alarm
     and whether the speaker switch may silence it. A line that doesn't sound is answered `muted`
     or `failed`, with why.
