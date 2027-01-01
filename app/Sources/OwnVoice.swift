@@ -8,36 +8,73 @@ protocol OwnVoice: AnyObject {
     func tone() async -> Bool
     /// Says the words: true once they're said to their end.
     func say(_ words: String) async -> Bool
-    /// Ends what it's sounding, which answers false.
+    /// Ends what it's sounding, which answers false. A sound whose end iOS never tells ends so too,
+    /// once its limit has passed.
     func stop()
+}
+
+/// How long a sound may take before it's given up on. iOS may never say that a sound has ended, and
+/// every line after it would wait.
+enum SoundLimit {
+    /// How long a sound may take to begin, and over its own length, in seconds.
+    static let slack: TimeInterval = 5
+    /// The length a sound is taken to have when it gives none, in seconds.
+    static let unknownLength: TimeInterval = 120
+    /// The longest length a sound is believed to have, in seconds.
+    static let longest: TimeInterval = 3600
+
+    /// The length to hold a sound to.
+    static func length(_ given: TimeInterval) -> TimeInterval {
+        given.isFinite && given > 0 ? min(given, longest) : unknownLength
+    }
+
+    /// Does `then` once the seconds have passed, unless it's cancelled first.
+    @MainActor
+    static func after(_ seconds: TimeInterval, _ then: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            if !Task.isCancelled { then() }
+        }
+    }
 }
 
 /// The iPad's own voice, in the language its owner chose, and a tone the app makes. Neither needs
 /// the server or a network. Both sound in the session the app already holds.
 @MainActor
 final class DeviceVoice: NSObject, OwnVoice, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
-    /// How long the voice has to begin, in seconds. One that never begins would hold up every line
-    /// after it.
-    static let beginsWithin: TimeInterval = 5
+    /// How long the voice may take over each character it has left to say, in seconds: slower than it
+    /// speaks.
+    static let perCharacter: TimeInterval = 0.12
 
-    private let synthesizer = AVSpeechSynthesizer()
+    private let synthesizer: AVSpeechSynthesizer
+    private let makePlayer: (Data) throws -> AVAudioPlayer
+    private let slack: TimeInterval
     private var player: AVAudioPlayer?
     private var utterance: AVSpeechUtterance?
-    private var begun = false
+    private var limit: Task<Void, Never>?
     private var finished: CheckedContinuation<Bool, Never>?
 
-    override init() {
+    /// `slack` is how long the voice has to begin, and how far over its length a sound may run.
+    init(synthesizer: AVSpeechSynthesizer = AVSpeechSynthesizer(),
+         makePlayer: @escaping (Data) throws -> AVAudioPlayer = { try AVAudioPlayer(data: $0) },
+         slack: TimeInterval = SoundLimit.slack) {
+        self.synthesizer = synthesizer
+        self.makePlayer = makePlayer
+        self.slack = slack
         super.init()
         synthesizer.delegate = self
     }
 
     func tone() async -> Bool {
-        guard let p = try? AVAudioPlayer(data: Self.toneSound) else { return false }
+        guard let p = try? makePlayer(Self.toneSound) else { return false }
         p.delegate = self
         player = p
         guard p.play() else {
             player = nil
             return false
+        }
+        limit = SoundLimit.after(SoundLimit.length(p.duration) + slack) { [weak self] in
+            if let self, self.player === p { self.stop() }
         }
         return await withCheckedContinuation { finished = $0 }
     }
@@ -45,13 +82,7 @@ final class DeviceVoice: NSObject, OwnVoice, AVAudioPlayerDelegate, AVSpeechSynt
     func say(_ words: String) async -> Bool {
         let u = AVSpeechUtterance(string: words)
         utterance = u
-        begun = false
-        let clock = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(Self.beginsWithin * 1_000_000_000))
-            guard !Task.isCancelled, let self, self.utterance === u, !self.begun else { return }
-            self.stop()
-        }
-        defer { clock.cancel() }
+        hold(u, to: slack)
         return await withCheckedContinuation {
             finished = $0
             synthesizer.speak(u)
@@ -64,7 +95,25 @@ final class DeviceVoice: NSObject, OwnVoice, AVAudioPlayerDelegate, AVSpeechSynt
         finish(false)
     }
 
+    /// Gives the voice this long from now, in place of what it had.
+    private func hold(_ u: AVSpeechUtterance, to seconds: TimeInterval) {
+        limit?.cancel()
+        limit = SoundLimit.after(seconds) { [weak self] in
+            if let self, self.utterance === u { self.stop() }
+        }
+    }
+
+    /// The voice has come this far in the words: it has time for what's left, so slow words are never
+    /// cut off while it still says them.
+    private func reached(_ place: Int, in u: AVSpeechUtterance) {
+        guard u === utterance else { return }
+        let left = max(0, u.speechString.utf16.count - place)
+        hold(u, to: slack + Double(left) * Self.perCharacter)
+    }
+
     private func finish(_ whole: Bool) {
+        limit?.cancel()
+        limit = nil
         player = nil
         utterance = nil
         let c = finished
@@ -118,7 +167,13 @@ final class DeviceVoice: NSObject, OwnVoice, AVAudioPlayerDelegate, AVSpeechSynt
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
-        Task { @MainActor in if utterance === self.utterance { self.begun = true } }
+        Task { @MainActor in self.reached(0, in: utterance) }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, willSpeakRangeOfSpeechString characterRange: NSRange,
+                                       utterance: AVSpeechUtterance) {
+        let place = characterRange.location
+        Task { @MainActor in self.reached(place, in: utterance) }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {

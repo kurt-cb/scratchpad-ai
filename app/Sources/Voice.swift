@@ -105,7 +105,10 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
     private let volume: () -> Float
     private let ownVoice: OwnVoice
     private let wholeWithin: TimeInterval
+    private let makePlayer: (Data) throws -> AVAudioPlayer
+    private let slack: TimeInterval
     private var player: AVAudioPlayer?
+    private var limit: Task<Void, Never>?
     private var finished: CheckedContinuation<[String: Any], Never>?
     /// The line whose turn it is, and those waiting, alarms first.
     private(set) var current: Turn?
@@ -114,12 +117,15 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
     /// `notifications` is where the iPad says another sound took its speaker: the default centre.
     /// `giveBack` gives the iPad's sound back, and `takeSound` takes it for a line: `SoundSession`'s.
     /// `wholeWithin` is how long an alarm's whole sound has before `ownVoice` says it.
+    /// `slack` is how far over its own length a line's sound may run.
     init(fetch: @escaping Fetch, speakerOn: @escaping () -> Bool,
          micRunning: @escaping () -> Bool = { false },
          giveBack: @escaping () -> Void = SoundSession.giveBack,
          takeSound: @escaping (_ alarm: Bool, _ micRunning: Bool) throws -> Void = SoundSession.take,
          volume: @escaping () -> Float = { AVAudioSession.sharedInstance().outputVolume },
          ownVoice: OwnVoice? = nil, wholeWithin: TimeInterval = VoiceLine.wholeWithin,
+         makePlayer: @escaping (Data) throws -> AVAudioPlayer = { try AVAudioPlayer(data: $0) },
+         slack: TimeInterval = SoundLimit.slack,
          notifications: NotificationCenter = .default) {
         self.fetch = fetch
         self.speakerOn = speakerOn
@@ -129,6 +135,8 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
         self.volume = volume
         self.ownVoice = ownVoice ?? DeviceVoice()
         self.wholeWithin = wholeWithin
+        self.makePlayer = makePlayer
+        self.slack = slack
         super.init()
         notifications.addObserver(self, selector: #selector(interruption(_:)),
                                   name: AVAudioSession.interruptionNotification, object: nil)
@@ -171,15 +179,24 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
         return .done(await inOwnVoice(line, for: turn, since: missing))
     }
 
-    /// Plays a line's sound to its end: the result's data.
+    /// Why a line is given up on when iOS never says that its sound ended.
+    static let endlessWhy = "The iPad never said that the line's sound ended."
+
+    /// Plays a line's sound to its end, or to its limit: the result's data.
     private func played(_ sound: Data) async -> [String: Any] {
         do {
-            let p = try AVAudioPlayer(data: sound)
+            let p = try makePlayer(sound)
             p.delegate = self
             player = p
             guard p.play() else {
                 player = nil
                 return VoiceLine.data("failed", why: "The iPad wouldn't play the line.")
+            }
+            limit = SoundLimit.after(SoundLimit.length(p.duration) + slack) { [weak self] in
+                guard let self, self.player === p else { return }
+                p.stop()
+                self.player = nil
+                self.finish(VoiceLine.data("failed", why: Self.endlessWhy))
             }
         } catch {
             player = nil
@@ -199,9 +216,9 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
         let how: String
         switch (toned, said) {
         case (true, true): how = "The iPad sounded a tone and said the words in its own voice"
-        case (false, true): how = "The iPad said the words in its own voice, with no tone before them"
-        case (true, false): how = "The iPad sounded a tone, but its own voice didn't say the words"
-        case (false, false): how = "Neither the iPad's tone nor its own voice sounded"
+        case (false, true): how = "The iPad said the words in its own voice, but didn't say that its tone sounded"
+        case (true, false): how = "The iPad sounded a tone, but didn't say that its own voice finished the words"
+        case (false, false): how = "The iPad didn't say that its tone or its own voice sounded"
         }
         return VoiceLine.data(said ? "played" : "failed", why: String("\(how), since the line's own sound was missing: \(missing)".prefix(1000)))
     }
@@ -338,6 +355,8 @@ final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
     }
 
     private func finish(_ data: [String: Any]) {
+        limit?.cancel()
+        limit = nil
         let c = finished
         finished = nil
         c?.resume(returning: data)

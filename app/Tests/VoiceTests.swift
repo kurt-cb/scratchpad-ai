@@ -378,12 +378,12 @@ final class VoiceTests: XCTestCase {
         mute.says = false
         let failed = await outcome(player(mute) { _ in throw URLError(.timedOut) }, marked)
         XCTAssertEqual(failed.0, "failed")
-        XCTAssertTrue(failed.1.contains("didn't say the words"), failed.1)
+        XCTAssertTrue(failed.1.contains("didn't say that its own voice finished the words"), failed.1)
         let toneless = StandInVoice()
         toneless.tones = false
         let said = await outcome(player(toneless) { _ in throw URLError(.timedOut) }, marked)
         XCTAssertEqual(said.0, "played")
-        XCTAssertTrue(said.1.contains("with no tone"), said.1)
+        XCTAssertTrue(said.1.contains("didn't say that its tone sounded"), said.1)
         XCTAssertEqual(toneless.sounded, ["tone", "Smoke in the hall."])
     }
 
@@ -443,6 +443,132 @@ final class VoiceTests: XCTestCase {
         let whole = await saying.value
         XCTAssertFalse(whole)
         own.stop()
+    }
+
+    // A sound whose end iOS never tells.
+
+    func testASoundIsHeldToItsOwnLengthAndToASensibleOneWhenItGivesNone() {
+        XCTAssertEqual(SoundLimit.slack, 5)
+        XCTAssertEqual(SoundLimit.length(0.9), 0.9)
+        for none in [0, -1, TimeInterval.nan, .infinity] { XCTAssertEqual(SoundLimit.length(none), 120, "\(none)") }
+        XCTAssertEqual(SoundLimit.length(1e12), 3600)
+    }
+
+    @MainActor
+    func testALineWhoseEndIsNeverToldFailsAndTheNextHasItsTurn() async {
+        var made: [EndlessPlayer] = []
+        let voice = VoicePlayer(fetch: { _ in DeviceVoice.toneSound }, speakerOn: { true }, giveBack: {}, takeSound: { _, _ in },
+                                volume: { 1 }, ownVoice: StandInVoice(), makePlayer: {
+                                    let p: EndlessPlayer = try made.isEmpty ? EndlessPlayer(data: $0) : EndingPlayer(data: $0)
+                                    made.append(p)
+                                    return p
+                                }, slack: 0.3, notifications: NotificationCenter())
+        let first = Task { await self.outcome(voice, self.ordinary) }
+        for _ in 0..<1000 where voice.current == nil { await Task.yield() }
+        let began = Date()
+        let second = await outcome(voice, ordinary)
+        XCTAssertGreaterThan(Date().timeIntervalSince(began), 0.8, "the first had its whole length")
+        XCTAssertLessThan(Date().timeIntervalSince(began), 20)
+        let ended = await first.value
+        XCTAssertEqual(ended.0, "failed")
+        XCTAssertEqual(ended.1, VoicePlayer.endlessWhy)
+        XCTAssertEqual(second.0, "played")
+        XCTAssertEqual(made.map(\.stopped), [true, false])
+        XCTAssertNil(voice.current)
+    }
+
+    @MainActor
+    func testTheWordsAreSaidWhenTheTonesEndIsNeverTold() async {
+        let speaker = StandInSynthesizer()
+        speaker.ends = true
+        let own = DeviceVoice(synthesizer: speaker, makePlayer: { try EndlessPlayer(data: $0) }, slack: 0.3)
+        let voice = player(own) { _ in throw URLError(.timedOut) }
+        let (result, why) = await outcome(voice, marked)
+        XCTAssertEqual(result, "played")
+        XCTAssertTrue(why.contains("didn't say that its tone sounded"), why)
+        XCTAssertEqual(speaker.said, ["Smoke in the hall."])
+        XCTAssertNil(voice.current)
+    }
+
+    @MainActor
+    func testWordsThatNeverBeginOrWhoseEndIsNeverToldAreGivenUpOn() async {
+        for begins in [false, true] {
+            let speaker = StandInSynthesizer()
+            speaker.begins = begins
+            let own = DeviceVoice(synthesizer: speaker, slack: 0.3)
+            let began = Date()
+            let whole = await own.say("Smoke.")
+            XCTAssertFalse(whole)
+            XCTAssertLessThan(Date().timeIntervalSince(began), 20)
+            if begins { XCTAssertGreaterThan(Date().timeIntervalSince(began), 0.9, "it has time for its words") }
+            XCTAssertEqual(speaker.stops, 1)
+        }
+    }
+
+    @MainActor
+    func testSlowWordsAreNotCutOffWhileTheyAreStillBeingSaid() async {
+        let speaker = StandInSynthesizer()
+        let own = DeviceVoice(synthesizer: speaker, slack: 1)
+        let words = "Smoke."
+        let saying = Task { await own.say(words) }
+        for _ in 0..<1000 where speaker.said.isEmpty { await Task.yield() }
+        // Each step is within the limit, and all of them together are well past the first one.
+        for _ in 0..<12 {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            speaker.reach(words.count)
+        }
+        XCTAssertEqual(speaker.stops, 0)
+        speaker.end()
+        let whole = await saying.value
+        XCTAssertTrue(whole)
+    }
+}
+
+/// A player that begins, and never says that it ended.
+private class EndlessPlayer: AVAudioPlayer {
+    var stopped = false
+
+    override func play() -> Bool { true }
+    override func stop() { stopped = true }
+}
+
+/// A player that plays to its end at once.
+private final class EndingPlayer: EndlessPlayer {
+    override func play() -> Bool {
+        delegate?.audioPlayerDidFinishPlaying?(self, successfully: true)
+        return true
+    }
+}
+
+/// The platform's voice, stood in for: it says only what a test has it say.
+private final class StandInSynthesizer: AVSpeechSynthesizer {
+    var begins = true
+    var ends = false
+    var said: [String] = []
+    var stops = 0
+    private var saying: AVSpeechUtterance?
+
+    override func speak(_ utterance: AVSpeechUtterance) {
+        said.append(utterance.speechString)
+        saying = utterance
+        if begins { delegate?.speechSynthesizer?(self, didStart: utterance) }
+        if ends { end() }
+    }
+
+    @discardableResult
+    override func stopSpeaking(at boundary: AVSpeechBoundary) -> Bool {
+        stops += 1
+        return true
+    }
+
+    func reach(_ place: Int) {
+        guard let saying else { return }
+        delegate?.speechSynthesizer?(self, willSpeakRangeOfSpeechString: NSRange(location: place, length: 0), utterance: saying)
+    }
+
+    func end() {
+        guard let saying else { return }
+        delegate?.speechSynthesizer?(self, didFinish: saying)
     }
 }
 
